@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 55; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 56; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1913,12 +1913,12 @@ Jesus is the answer</pre>
     const exact = await ask('get', { artist_name: x.main, track_name: x.title, album_name: x.album, duration: x.secs });
     if (exact && exact.plainLyrics) return exact.plainLyrics;
     const list = (await ask('search', { artist_name: artistQuery(x.main), track_name: x.title })) || [];
-    const best = list.filter((y) => y.plainLyrics && plainTitle(cleanTrack(y.trackName, x.main).title) === plainTitle(x.title) && !/instrumental/i.test(y.trackName))
+    const best = list.filter((y) => y.plainLyrics && creditedTo(y.artistName, x.main) && plainTitle(cleanTrack(y.trackName, x.main).title) === plainTitle(x.title) && !/instrumental/i.test(y.trackName))
       .sort((a, b) => (NOT_STUDIO.test(a.trackName + ' ' + a.albumName) - NOT_STUDIO.test(b.trackName + ' ' + b.albumName)) || Math.abs((a.duration || 0) - x.secs) - Math.abs((b.duration || 0) - x.secs));
     if (best[0]) return best[0].plainLyrics;
     // wider net: LRCLIB free-text search and lyrics.ovh, keeping only the same title by the same artist
-    const wa = normName(artistQuery(x.main)), more = await lyricsLookup(x.title, x.main).catch(() => []);
-    const hit = more.find((y) => plainTitle(y.title) === plainTitle(x.title) && (normName(y.artist).includes(wa) || wa.includes(normName(y.artist))));
+    const more = await lyricsLookup(x.title, x.main).catch(() => []);
+    const hit = more.find((y) => y.mine && plainTitle(y.title) === plainTitle(x.title));
     return hit ? hit.text : '';
   }
 
@@ -3860,16 +3860,25 @@ Jesus is the answer</pre>
   // a title without brackets or " - Live" style endings, for matching the same song across versions
   const plainTitle = (t) => normName(String(t || '').replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/\s+-\s+.*$/, ''));
   const NOT_STUDIO = /\blive\b|acoustic|instrumental|karaoke|remix|cover|sped up|slowed|reprise|demo|session/i;
+  /** Is this credit ("X", "X & Y", "Y feat. X") by that artist? Whole names only; accents, case and punctuation don't matter. */
+  function creditedTo(credit, artist) {
+    const flat = (t) => ` ${String(t || '').normalize('NFKD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    const c = flat(credit), full = flat(String(artist || '').replace(/\(.*?\)/g, ' ')), first = flat(artistQuery(artist));
+    if (!full.trim()) return false;
+    // "Shane & Shane" must not match every Shane: a one-word first name only counts when it's the whole credit
+    return c.includes(full) || (!!first.trim() && (first.trim().includes(' ') ? c.includes(first) : c === first));
+  }
+  /** Lyrics for a title. Each result has mine = true when it's by the artist asked for; those come first. */
   async function lyricsLookup(title, artist) {
     const who = artistQuery(artist);
     const ask = (q) => fetch('https://lrclib.net/api/search?' + new URLSearchParams(q)).then((r) => (r.ok ? r.json() : [])).catch(() => []);
     const lists = await Promise.all([who ? ask({ track_name: title, artist_name: who }) : [], ask({ track_name: title }), who ? ask({ q: `${title} ${who}` }) : []]);
     const found = lists.flat().filter((x) => x.plainLyrics && x.plainLyrics.trim().length > 20)
-      .map((x) => ({ title: x.trackName, artist: x.artistName, album: x.albumName || '', text: x.plainLyrics }));
-    if (!found.length && who) {
+      .map((x) => ({ title: x.trackName, artist: x.artistName, album: x.albumName || '', text: x.plainLyrics, mine: creditedTo(x.artistName, artist) || creditedTo((/\b(?:feat|ft|with)\b.*$/i.exec(x.trackName) || [''])[0], artist) }));
+    if (who && !found.some((x) => x.mine)) {
       try {
         const r = await fetch(`https://api.lyrics.ovh/v1/${enc(who)}/${enc(title)}`);
-        if (r.ok) { const t = (await r.json()).lyrics; if (t && t.trim().length > 20) found.push({ title, artist: who, album: '', text: t }); }
+        if (r.ok) { const t = (await r.json()).lyrics; if (t && t.trim().length > 20) found.push({ title, artist: who, album: '', text: t, mine: true }); }
       } catch { /* nothing */ }
     }
     // best first: the exact title, by the right artist, the studio recording (not live, acoustic or a cover)
@@ -3877,7 +3886,7 @@ Jesus is the answer</pre>
     const score = (x) => (plainTitle(x.title) === want ? 4 : plainTitle(x.title).includes(want) ? 1 : 0)
       + (wa && normName(x.artist) === wa ? 4 : wa && normName(x.artist).includes(wa) ? 3 : 0)
       - (NOT_STUDIO.test(`${x.title} ${x.album}`) ? 2 : 0);
-    found.sort((a, b) => score(b) - score(a));
+    found.sort((a, b) => b.mine - a.mine || score(b) - score(a));
     const seen = new Set();
     return found.filter((x) => { const k = stanzaNorm(x.text).slice(0, 120); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
   }
@@ -3919,6 +3928,14 @@ Jesus is the answer</pre>
       let results = [];
       try { results = await lyricsLookup(title, artist); } catch { /* none */ }
       busy.close();
+      // with an artist picked, only that artist's songs; other artists only if there are none, and only when asked for
+      const mine = results.filter((r) => r.mine);
+      if (artist && mine.length) results = mine;
+      else if (artist && results.length && !confirm(`No lyrics found for “${title}” by ${artist}.\n\nLook at songs with this title by other artists?`)) return;
+      // other songs off the same album aren't wanted when the song itself is there ("Waymaker" = "Way Maker")
+      const squash = (t) => plainTitle(t).replace(/[^\p{L}\p{N}]/gu, ''), st = squash(title);
+      const titled = results.filter((r) => st && squash(r.title).includes(st));
+      if (titled.length) results = titled;
       if (!results.length) { toast('No lyrics found. Check the spelling of the title and artist, or scan a paper copy.'); return; }
       const d = modal(`
         <h2>Which one?</h2>
