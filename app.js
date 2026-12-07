@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 58; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 59; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -165,6 +165,7 @@
       .replace(/half-?dim(?:inished)?/gi, 'ø')
       .replace(/aug(?:mented|ment)?/gi, '+')
       .replace(/dim(?:inished)?/gi, '°')
+      .replace(/-?maj(?:or)?/gi, 'maj').replace(/-?min(?:or)?/gi, 'min') // 3Maj, 3major, 3-maj, 6minor
       .replace(/-?sus(?:pended|p)?/gi, 'sus') // Sus4, SUS, 5-sus4
       .replace(/^([^/]+)\/([b#]?[1-7][b#]?|[A-G][b#]?)(sus[24]?)$/, '$1$3/$2'); // 5/7sus4 = 5sus4/7
   }
@@ -379,7 +380,7 @@
       9: 'dominant 9th', m9: 'minor 9th', maj9: 'major 9th', add9: 'add 9', 2: 'add 2', '7sus4': '7 suspended 4th',
       'm#5': 'minor ♯5', M: 'major', maj: 'major',
     };
-    return names[n] || prettyQual(n);
+    return names[n] || names[n.replace(/^min/, 'm')] || prettyQual(n);
   }
 
   /** Notes of a chord built on a degree of a key, spelled with the right letters. */
@@ -465,16 +466,16 @@
   const addQual = (c, q) => c.replace(/(\/[^/\s]*)?$/, (bass) => q + bass);
   /** Chord types that ended up beside their chord: [5]sus4, [5 sus4], "5 sus4" above the words, or [sus4] alone (= the chord before it, suspended). */
   function tidyChords(line) {
-    if (!/sus|maj7|add9/i.test(line)) return line;
+    if (!/sus|maj|min|add9/i.test(line)) return line;
     if (!line.includes('[')) {
-      const l = line.replace(/(\S) ((?:sus[24]?|maj7|add9))(?=\s|$)/gi, '$1$2 ');
+      const l = line.replace(/(\S) (sus[24]?|maj(?:or|7)?|min(?:or|7)?|add9)(?=\s|$)/gi, '$1$2 ');
       return isChordLine(l) ? l : line;
     }
     let root = '';
     return line
-      .replace(/\[([^\]]*)\]/g, (m, c) => `[${c.replace(/(\S)\s+(?=(?:sus[24]?|maj7|add9)(?:[\s/]|$))/gi, '$1')}]`)
-      // only with its number: a plain "sus" after a chord can be a word (Spanish)
-      .replace(/\[([^\]]+)\] ?(sus[24]|maj7|add9)(?!\d)/gi, (m, c, q) => (isChordTok(c.trim().split(/\s+/).pop()) ? `[${addQual(c.trim(), q)}]` : m))
+      .replace(/\[([^\]]*)\]/g, (m, c) => `[${c.replace(/(\S)\s+(?=(?:sus[24]?|maj(?:or|7)?|min(?:or|7)?|add9)(?:[\s/]|$))/gi, '$1')}]`)
+      // careful here, lyrics follow: "sus" only with its number, "maj" / "min" never as the start of a word (majesty, mine)
+      .replace(/\[([^\]]+)\] ?([Ss]us[24]|SUS[24]|[Mm]aj7|[Mm]in7|[Aa]dd9|(?:[Mm]aj|[Mm]in)(?![\p{Ll}'’]))(?!\d)/gu, (m, c, q) => (isChordTok(c.trim().split(/\s+/).pop()) ? `[${addQual(c.trim(), q)}]` : m))
       .replace(/\[([^\]]*)\]/g, (m, c) => {
         if (/^\s*sus[24]?\s*$/i.test(c) && root) return `[${root}${c.trim()}]`;
         const r = /^(?:[b#♭♯]?[1-7]|[A-G])[b#♭♯]?/.exec(c.trim().split(/[\s–-]+/).pop());
@@ -1578,7 +1579,7 @@
   /* ================= editor ================= */
   const CHORD_GROUPS = () => [
     { label: 'Chords', sets: [{ items: ['1', '2', '3', '4', '5', '6', '7'] }, { items: [...new Set([...language.custom.map((c) => c.name).filter(Boolean), 'b7', 'b3', 'b6', '#4'])] }] },
-    { label: 'Bass', sets: [{ items: ['5/4', '1/5', '4/1', '1/3', '4/5', '5/7', '2/5', '6/5', 'b7/5'] }, { kind: 'sym', items: ['[ ]', '♭', '♯', 'm', '7', 'maj7', 'sus2', 'sus4', 'add9', '+', '°', '/'] }] },
+    { label: 'Bass', sets: [{ items: ['5/4', '1/5', '4/1', '1/3', '4/5', '5/7', '2/5', '6/5', 'b7/5'] }, { kind: 'sym', items: ['[ ]', '♭', '♯', 'maj', 'min', 'm', '7', 'maj7', 'sus2', 'sus4', 'add9', '+', '°', '/'] }] },
     { label: 'Parts', sets: [{ kind: 'own', items: ['<Your own>'] }, { kind: 'sec', items: ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Tag', 'Turnaround', 'Interlude', 'Instrumental', 'Refrain', 'Vamp', 'Outro', 'Ending'] }] },
   ];
 
@@ -1753,7 +1754,7 @@ Jesus is the answer</pre>
       const num = /^\[([^\]/]+)\]$/.exec(ins);
       if (prev && (b.classList.contains('symb') && ins !== '[]' || num && prev[1].endsWith('/'))) {
         const add = num ? num[1] : ins;
-        ta.setRangeText(`[${/^(?:m|7|maj7|sus2|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
+        ta.setRangeText(`[${/^(?:maj|min|m|7|maj7|sus2|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
         ta.focus(); draw(); return;
       }
       ta.setRangeText(ins, start, end, 'end');
