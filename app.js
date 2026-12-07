@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 57; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 58; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1578,7 +1578,7 @@
   /* ================= editor ================= */
   const CHORD_GROUPS = () => [
     { label: 'Chords', sets: [{ items: ['1', '2', '3', '4', '5', '6', '7'] }, { items: [...new Set([...language.custom.map((c) => c.name).filter(Boolean), 'b7', 'b3', 'b6', '#4'])] }] },
-    { label: 'Bass', sets: [{ items: ['5/4', '1/5', '4/1', '1/3', '4/5', '5/7', '2/5', '6/5', 'b7/5'] }, { kind: 'sym', items: ['[ ]', '♭', '♯', 'm', '7', 'maj7', 'sus4', 'add9', '+', '°', '/'] }] },
+    { label: 'Bass', sets: [{ items: ['5/4', '1/5', '4/1', '1/3', '4/5', '5/7', '2/5', '6/5', 'b7/5'] }, { kind: 'sym', items: ['[ ]', '♭', '♯', 'm', '7', 'maj7', 'sus2', 'sus4', 'add9', '+', '°', '/'] }] },
     { label: 'Parts', sets: [{ kind: 'own', items: ['<Your own>'] }, { kind: 'sec', items: ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Tag', 'Turnaround', 'Interlude', 'Instrumental', 'Refrain', 'Vamp', 'Outro', 'Ending'] }] },
   ];
 
@@ -1753,7 +1753,7 @@ Jesus is the answer</pre>
       const num = /^\[([^\]/]+)\]$/.exec(ins);
       if (prev && (b.classList.contains('symb') && ins !== '[]' || num && prev[1].endsWith('/'))) {
         const add = num ? num[1] : ins;
-        ta.setRangeText(`[${/^(?:m|7|maj7|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
+        ta.setRangeText(`[${/^(?:m|7|maj7|sus2|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
         ta.focus(); draw(); return;
       }
       ta.setRangeText(ins, start, end, 'end');
