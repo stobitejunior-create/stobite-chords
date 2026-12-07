@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 59; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 60; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -166,8 +166,7 @@
       .replace(/aug(?:mented|ment)?/gi, '+')
       .replace(/dim(?:inished)?/gi, '°')
       .replace(/-?maj(?:or)?/gi, 'maj').replace(/-?min(?:or)?/gi, 'min') // 3Maj, 3major, 3-maj, 6minor
-      .replace(/-?sus(?:pended|p)?/gi, 'sus') // Sus4, SUS, 5-sus4
-      .replace(/^([^/]+)\/([b#]?[1-7][b#]?|[A-G][b#]?)(sus[24]?)$/, '$1$3/$2'); // 5/7sus4 = 5sus4/7
+      .replace(/-?sus(?:pended|p)?/gi, 'sus'); // Sus4, SUS, 5-sus4
   }
   /** Turn typed words into symbols inside a chord, keeping everything else as written. */
   const symbolizeTok = (t) => String(t).replace(/flat/gi, '♭').replace(/sharp/gi, '♯');
@@ -177,8 +176,13 @@
   const NUM_RE = /^([b#]?)([1-7])([b#](?!\d))?([^/]*?)(?:\/([b#]?)([1-7])([b#](?!\d))?)?$/;
   const LET_RE = /^([A-G])([b#]?)([^/]*?)(?:\/([A-G])([b#]?))?$/;
 
+  /** Bass written first: in 5#/3maj the "maj" belongs to the 3, so it's 3maj with 5# in the bass -> "3maj/5#". Otherwise null. */
+  function bassFirst(n) {
+    const m = /^([b#]?[1-7][b#]?)\/([b#]?[1-7](?:[b#](?!\d))?)([^/]+)$/.exec(n) || /^([A-G][b#]?)\/([A-G][b#]?)([^/]+)$/.exec(n);
+    return m && QUAL_RE.test(m[3]) ? `${m[2]}${m[3]}/${m[1]}` : null;
+  }
   function parseNum(tok) {
-    const m = NUM_RE.exec(normTok(tok));
+    const n = normTok(tok), m = NUM_RE.exec(bassFirst(n) || n);
     if (!m || !QUAL_RE.test(m[4])) return null;
     return {
       acc: m[1] || m[3] || '', post: !m[1] && !!m[3], deg: +m[2], qual: m[4],
@@ -187,7 +191,7 @@
   }
   const noteSemi = (letter, acc) => (NOTE_SEMI[letter] + (acc === '#' ? 1 : acc === 'b' ? -1 : 0) + 12) % 12;
   function parseLetter(tok) {
-    const m = LET_RE.exec(normTok(tok));
+    const n = normTok(tok), m = LET_RE.exec(bassFirst(n) || n);
     if (!m || !QUAL_RE.test(m[3])) return null;
     return { root: noteSemi(m[1], m[2]), qual: m[3], bass: m[4] ? noteSemi(m[4], m[5]) : null };
   }
@@ -255,6 +259,8 @@
    * come from the language settings. Returns { acc, deg, qual (real quality), shown (quality to print), label, custom, bass }.
    */
   function resolveChord(tok, songKey) {
+    const turned = /^[b#]?[1-7]/.test(normTok(tok)) && bassFirst(normTok(tok));
+    if (turned) { const r = resolveChord(turned, songKey); return r && { ...r, bassFirst: true }; } // shown the way it was typed
     let n = normTok(tok);
     if (!/^[b#]?[1-7]/.test(n)) {
       if (!parseLetter(n) || !keyInfo(songKey)) return null;
@@ -289,6 +295,10 @@
   function chordHTML(tok, o) {
     const r = resolveChord(tok, o.songKey);
     if (!r) return esc(tok);
+    if (r.bassFirst && o.part !== 'bass' && o.mode !== 'letters') {
+      const turned = bassFirst(normTok(tok));
+      return esc(degName(r.bass.acc, r.bass.deg, r.bass.post, o.mode, o.viewKey)) + '/' + chordHTML(turned.slice(0, turned.lastIndexOf('/')), o);
+    }
     if (o.part === 'bass') {
       const b = r.bass || r;
       return esc(degName(b.acc, b.deg, b.post, o.mode, o.viewKey));
@@ -462,8 +472,6 @@
     return out;
   }
 
-  /** Put a chord type on the last chord of a bracket, before any bass note: 5/7 + sus4 -> 5sus4/7. */
-  const addQual = (c, q) => c.replace(/(\/[^/\s]*)?$/, (bass) => q + bass);
   /** Chord types that ended up beside their chord: [5]sus4, [5 sus4], "5 sus4" above the words, or [sus4] alone (= the chord before it, suspended). */
   function tidyChords(line) {
     if (!/sus|maj|min|add9/i.test(line)) return line;
@@ -475,7 +483,7 @@
     return line
       .replace(/\[([^\]]*)\]/g, (m, c) => `[${c.replace(/(\S)\s+(?=(?:sus[24]?|maj(?:or|7)?|min(?:or|7)?|add9)(?:[\s/]|$))/gi, '$1')}]`)
       // careful here, lyrics follow: "sus" only with its number, "maj" / "min" never as the start of a word (majesty, mine)
-      .replace(/\[([^\]]+)\] ?([Ss]us[24]|SUS[24]|[Mm]aj7|[Mm]in7|[Aa]dd9|(?:[Mm]aj|[Mm]in)(?![\p{Ll}'’]))(?!\d)/gu, (m, c, q) => (isChordTok(c.trim().split(/\s+/).pop()) ? `[${addQual(c.trim(), q)}]` : m))
+      .replace(/\[([^\]]+)\] ?([Ss]us[24]|SUS[24]|[Mm]aj7|[Mm]in7|[Aa]dd9|(?:[Mm]aj|[Mm]in)(?![\p{Ll}'’]))(?!\d)/gu, (m, c, q) => (isChordTok(c.trim().split(/\s+/).pop()) ? `[${c.trim()}${q}]` : m))
       .replace(/\[([^\]]*)\]/g, (m, c) => {
         if (/^\s*sus[24]?\s*$/i.test(c) && root) return `[${root}${c.trim()}]`;
         const r = /^(?:[b#♭♯]?[1-7]|[A-G])[b#♭♯]?/.exec(c.trim().split(/[\s–-]+/).pop());
@@ -1753,8 +1761,7 @@ Jesus is the answer</pre>
       const prev = start === end && /\[([^\][\n]+)\]$/.exec(ta.value.slice(0, start));
       const num = /^\[([^\]/]+)\]$/.exec(ins);
       if (prev && (b.classList.contains('symb') && ins !== '[]' || num && prev[1].endsWith('/'))) {
-        const add = num ? num[1] : ins;
-        ta.setRangeText(`[${/^(?:maj|min|m|7|maj7|sus2|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
+        ta.setRangeText(`[${prev[1]}${num ? num[1] : ins}]`, start - prev[0].length, start, 'end');
         ta.focus(); draw(); return;
       }
       ta.setRangeText(ins, start, end, 'end');

@@ -73,6 +73,7 @@ Keyboard: Space = scroll, ←/→ = next/previous song in a setlist, M = metrono
 - Numbers `1`–`7`, with `m`, `7`, `sus4`, `+`/`aug`, `°`/`dim` and so on. Flats and sharps go before or after the number (`♭7`, `6♭`, `5♯`). Typing `flat` or `sharp` turns into ♭ / ♯. Use a slash for the bass note (`1/5`, `♭7/5`).
 - A quick run of chords joined with dashes, e.g. `[1-2-3]`, shows as separate chords, all the same small size (each one can be tapped).
 - `maj` after any number is the major chord of that note (`3maj`), `min` the minor chord (`1min`). Capitals, `major` / `minor` and a space before it (`3 maj`) all work, and so do sus chords (`5sus4`, `6sus2`).
+- Slash chords are chord / bass (`1/3`). If the chord type is on the second number, that one is the chord and the first is the bass: `5#/3maj` = 3 major with 5♯ in the bass.
 - Letter chords (`G`, `C/E`) are converted to numbers using the song key when you save.
 - Section lines: `Verse 1`, `Chorus`, `Bridge`, `{Anything}`, or your own in angle brackets such as `<Way Maker>` (each gets its own colour, like a verse or chorus). A line starting with `#` is a note.
 
