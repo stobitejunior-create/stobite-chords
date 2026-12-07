@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 56; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 57; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -164,7 +164,9 @@
       .replace(/flat/gi, 'b').replace(/sharp/gi, '#').replace(/♭/g, 'b').replace(/♯/g, '#')
       .replace(/half-?dim(?:inished)?/gi, 'ø')
       .replace(/aug(?:mented|ment)?/gi, '+')
-      .replace(/dim(?:inished)?/gi, '°');
+      .replace(/dim(?:inished)?/gi, '°')
+      .replace(/-?sus(?:pended|p)?/gi, 'sus') // Sus4, SUS, 5-sus4
+      .replace(/^([^/]+)\/([b#]?[1-7][b#]?|[A-G][b#]?)(sus[24]?)$/, '$1$3/$2'); // 5/7sus4 = 5sus4/7
   }
   /** Turn typed words into symbols inside a chord, keeping everything else as written. */
   const symbolizeTok = (t) => String(t).replace(/flat/gi, '♭').replace(/sharp/gi, '♯');
@@ -263,6 +265,9 @@
       const r = /^([b#]?)([1-7])$/.exec(normTok(c.root));
       if (r) return { acc: r[1], post: false, deg: +r[2], qual: QCODE[c.quality] ?? '', shown: '', label: c.name, solfa: (c.solfa || '').trim(), custom: true, bass };
     }
+    const sus = /^([1-7][b#])(sus[24]?)$/.exec(main), sc = sus && customFor(sus[1]); // 4♯sus4: the band's 4♯, suspended
+    const sr = sc && /^([b#]?)([1-7])$/.exec(normTok(sc.root));
+    if (sr) return { acc: sr[1], post: false, deg: +sr[2], qual: sus[2], shown: sus[2], label: sc.name, solfa: (sc.solfa || '').trim(), custom: true, bass };
     const p = parseNum(main);
     if (!p) return null;
     const implied = p.acc ? '' : (QCODE[language.plain[p.deg]] ?? '');
@@ -291,12 +296,12 @@
     const q = (x) => (x ? `<span class="q">${esc(prettyQual(x))}</span>` : '');
     if (o.mode === 'letters') return esc(degName(r.acc, r.deg, false, 'letters', o.viewKey)) + q(r.qual) + bassHTML;
     if (r.custom) {
-      if (o.mode === 'solfa' && r.solfa) return esc(r.solfa) + bassHTML;
+      if (o.mode === 'solfa' && r.solfa) return esc(r.solfa) + q(r.shown) + bassHTML;
       if (o.mode === 'solfa') {
         const m = /^([b#]?)([1-7])(.*)$/.exec(normTok(r.label));
-        if (m) return esc(degName(m[1], +m[2], false, 'solfa')) + q(m[3].replace(/#/g, '♯').replace(/^b$/, '♭')) + bassHTML;
+        if (m) return esc(degName(m[1], +m[2], false, 'solfa')) + q(m[3].replace(/#/g, '♯').replace(/^b$/, '♭')) + q(r.shown) + bassHTML;
       }
-      return esc(prettyName(r.label)) + bassHTML;
+      return esc(prettyName(r.label)) + q(r.shown) + bassHTML;
     }
     return esc(degName(r.acc, r.deg, r.post, o.mode, o.viewKey)) + q(r.shown) + bassHTML;
   }
@@ -456,8 +461,30 @@
     return out;
   }
 
+  /** Put a chord type on the last chord of a bracket, before any bass note: 5/7 + sus4 -> 5sus4/7. */
+  const addQual = (c, q) => c.replace(/(\/[^/\s]*)?$/, (bass) => q + bass);
+  /** Chord types that ended up beside their chord: [5]sus4, [5 sus4], "5 sus4" above the words, or [sus4] alone (= the chord before it, suspended). */
+  function tidyChords(line) {
+    if (!/sus|maj7|add9/i.test(line)) return line;
+    if (!line.includes('[')) {
+      const l = line.replace(/(\S) ((?:sus[24]?|maj7|add9))(?=\s|$)/gi, '$1$2 ');
+      return isChordLine(l) ? l : line;
+    }
+    let root = '';
+    return line
+      .replace(/\[([^\]]*)\]/g, (m, c) => `[${c.replace(/(\S)\s+(?=(?:sus[24]?|maj7|add9)(?:[\s/]|$))/gi, '$1')}]`)
+      // only with its number: a plain "sus" after a chord can be a word (Spanish)
+      .replace(/\[([^\]]+)\] ?(sus[24]|maj7|add9)(?!\d)/gi, (m, c, q) => (isChordTok(c.trim().split(/\s+/).pop()) ? `[${addQual(c.trim(), q)}]` : m))
+      .replace(/\[([^\]]*)\]/g, (m, c) => {
+        if (/^\s*sus[24]?\s*$/i.test(c) && root) return `[${root}${c.trim()}]`;
+        const r = /^(?:[b#♭♯]?[1-7]|[A-G])[b#♭♯]?/.exec(c.trim().split(/[\s–-]+/).pop());
+        if (r) root = r[0];
+        return m;
+      });
+  }
+
   function toInlineLines(text) {
-    const src = String(text || '').replace(/\r/g, '').replace(/\t/g, '    ').split('\n');
+    const src = String(text || '').replace(/\r/g, '').replace(/\t/g, '    ').split('\n').map(tidyChords);
     const out = [];
     for (let i = 0; i < src.length; i++) {
       const line = src[i];
@@ -568,7 +595,7 @@
       if (!parseNum(t) && parseLetter(t) && keyInfo(key)) { changed++; return letterToNumber(symbolizeTok(t), key); }
       return isChordTok(t) ? symbolizeTok(t) : t;
     };
-    const out = String(text).split('\n').map((line) => {
+    const out = String(text).split('\n').map(tidyChords).map((line) => {
       if (isChordLine(line)) {
         let res = '';
         line.replace(/\S+/g, (t, i) => {
@@ -1720,6 +1747,14 @@ Jesus is the answer</pre>
         // A heading needs its own line, but no blank lines around it.
         const before = ta.value[start - 1], after = ta.value[end];
         ins = (before && before !== '\n' ? '\n' : '') + b.dataset.sec + (after && after !== '\n' ? '\n' : '');
+      }
+      // just after a chord, "sus4", "m", "/" and so on belong to that chord: [5] + sus4 = [5sus4], [1/] + 3 = [1/3]
+      const prev = start === end && /\[([^\][\n]+)\]$/.exec(ta.value.slice(0, start));
+      const num = /^\[([^\]/]+)\]$/.exec(ins);
+      if (prev && (b.classList.contains('symb') && ins !== '[]' || num && prev[1].endsWith('/'))) {
+        const add = num ? num[1] : ins;
+        ta.setRangeText(`[${/^(?:m|7|maj7|sus4|add9|\+|°)$/.test(add) && !num ? addQual(prev[1], add) : prev[1] + add}]`, start - prev[0].length, start, 'end');
+        ta.focus(); draw(); return;
       }
       ta.setRangeText(ins, start, end, 'end');
       if (b.dataset.back) ta.setSelectionRange(start + 1, start + 1);
