@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 62; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 63; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -451,14 +451,20 @@
 
   /* ================= chart parsing ================= */
   const SECTION_RE = /^\s*(?:\{\s*(.+?)\s*\}|((?:verse|chorus|pre[- ]?chorus|post[- ]?chorus|bridge|intro|outro|tag|ending|interlude|refrain|coda|vamp|instrumental|hook|turnaround|breakdown)(?:\s*\d+)?(?:\s*\(.*\))?)\s*:?|<\s*([^<>]+?)\s*>)\s*$/i;
-  const FILLER_RE = /^(?:\|+|-|\/|%|x\d+|\(x\d+\)|N\.?C\.?|↩|@)$/i;
+  const FILLER_RE = /^(?:\|+|-|\/|%|[x×]\d+|\([x×]\d+\)|N\.?C\.?|↩\w*|@\w*)$/iu;
   // "Go back" arrows: @ at the end of a line marks where to go back to, ↩ at the end of a line is where the arrow starts
-  const JUMP_END = /(^|[\s\]])(↩|@)\s*$/;
+  // "Go back" arrows: @A at the end of a line marks where to go back to, ↩A at the end of a line is where the arrow starts (letter optional).
+  // x2 / (x2) / ×2 at the end of a line shows as a small tag.
+  const JUMP_END = /(^|[\s\]])(↩|@)(\w*)\s*$/u, TIMES_END = /(^|[\s\]])\(?[x×](\d{1,2})\)?\s*$/iu;
   function splitJumps(line) {
     const marks = [];
-    let m;
-    while ((m = JUMP_END.exec(line))) { marks.unshift(m[2]); line = line.slice(0, m.index + m[1].length).replace(/\s+$/, ''); }
-    return { line, marks };
+    let times = '', m, go = true;
+    while (go) {
+      go = false;
+      if ((m = JUMP_END.exec(line))) { marks.unshift(m[2] + m[3]); line = line.slice(0, m.index + m[1].length).replace(/\s+$/, ''); go = true; }
+      else if (!times && (m = TIMES_END.exec(line)) && line.slice(0, m.index).trim()) { times = m[2]; line = line.slice(0, m.index + m[1].length).replace(/\s+$/, ''); go = true; }
+    }
+    return { line, marks, times };
   }
   const isChordTok = (t) => !!(parseNum(t) || parseLetter(t) || customFor(splitBass(normTok(t))[0]));
 
@@ -477,8 +483,9 @@
     const inside = toks.filter((x) => x.i < len), beyond = toks.filter((x) => x.i >= len);
     for (let j = inside.length - 1; j >= 0; j--) out = out.slice(0, inside[j].i) + `[${inside[j].t}]` + out.slice(inside[j].i);
     for (const x of beyond) out += ` [${x.t}]`;
-    const jm = splitJumps(chordLine.trimEnd()).marks; // an arrow mark typed on the chord line stays with the line
-    if (jm.length && !splitJumps(out).marks.length) out += ' ' + jm.join(' ');
+    const cj = splitJumps(chordLine.trimEnd()), oj = splitJumps(out); // an arrow mark or x2 typed on the chord line stays with the line
+    if (cj.times && !oj.times) out += ` x${cj.times}`;
+    if (cj.marks.length && !oj.marks.length) out += ' ' + cj.marks.join(' ');
     return out;
   }
 
@@ -551,12 +558,13 @@
     if (line.trim().startsWith('#')) return `<div class="note">${esc(line.trim().replace(/^#+\s*/, ''))}</div>`;
     const sj = splitJumps(line);
     line = sj.line;
-    const jump = o.part === 'lyrics' ? '' : sj.marks.map((k) => (k === '@' ? '<span class="jh"></span>' : '<span class="jb" title="Go back"></span>')).join('');
+    const times = sj.times ? `<span class="times">x${sj.times}</span>` : '';
+    const jump = times + (o.part === 'lyrics' ? '' : sj.marks.map((k) => `<span class="${k[0] === '@' ? 'jh' : 'jb'}" data-j="${esc(k.slice(1).toUpperCase())}"></span>`).join(''));
     if (!line.trim()) return jump ? `<div class="ln only">${jump}</div>` : '';
     const segs = parseInline(line);
     if (o.part === 'lyrics') {
       const t = segs.map((s) => s.text).join('').replace(/\s+/g, ' ').trim();
-      return t ? `<div class="plain">${esc(t)}</div>` : '';
+      return t ? `<div class="plain">${esc(t)}${times}</div>` : '';
     }
     if (!segs.some((s) => s.chord !== null)) return `<div class="plain">${esc(line)}${jump}</div>`;
     const hasText = segs.some((s) => s.text.trim());
@@ -583,64 +591,48 @@
       cur.lines.push(line);
     }
     blocks.push(cur);
+    const hasJumps = o.part !== 'lyrics' && /(^|[\s\]])↩\w*\s*$/mu.test(String(text || '')); // room on the left for the arrows
     let html = '';
     for (const b of blocks) {
       while (b.lines.length && !b.lines[0].trim()) b.lines.shift();
       while (b.lines.length && !b.lines[b.lines.length - 1].trim()) b.lines.pop();
       if (!b.name && !b.lines.length) continue;
-      html += `<section class="blk k-${b.name ? (b.own ? 'own' : sectionKind(b.name)) : 'none'}"${b.own ? ` style="--k:hsl(${hueOf(b.name)} 68% 52%)"` : ''}>`;
+      html += `<section class="blk${hasJumps ? ' jumps' : ''} k-${b.name ? (b.own ? 'own' : sectionKind(b.name)) : 'none'}"${b.own ? ` style="--k:hsl(${hueOf(b.name)} 68% 52%)"` : ''}>`;
       if (b.name) html += `<div class="blk-label">${esc(b.name)}</div>`;
-      // the same words on lines next to each other ("Every praise" x4 with different chords) share one row, to save scrolling
-      const words = (l) => (l.trim().startsWith('#') ? '' : splitJumps(l).line.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().toLowerCase());
-      for (let i = 0; i < b.lines.length; i++) {
-        const w = words(b.lines[i]);
-        let j = i;
-        while (w && j + 1 < b.lines.length && words(b.lines[j + 1]) === w) j++;
-        if (j > i) { html += renderRepeat(b.lines.slice(i, j + 1), o); i = j; }
-        else html += renderLine(b.lines[i], o);
-      }
+      for (const line of b.lines) html += renderLine(line, o);
       html += '</section>';
     }
     return html;
   }
 
-  /** Neighbouring lines with the same words: one chord each -> "4 · 5 · 6 · 7 / Every praise ×4"; otherwise side by side. */
-  function renderRepeat(lines, o) {
-    const parts = lines.map((l) => { const sj = splitJumps(l); return { sj, m: /^\s*\[([^\]]+)\]([^[\]]*)$/.exec(sj.line) }; });
-    const marks = parts.flatMap((p) => p.sj.marks);
-    const jump = o.part === 'lyrics' ? '' : [...new Set(marks)].map((k) => (k === '@' ? '<span class="jh"></span>' : '<span class="jb" title="Go back"></span>')).join('');
-    if (!parts.every((p) => p.m)) return `<div class="pack">${lines.map((l) => renderLine(l, o)).join('')}</div>`;
-    const words = parts[0].m[2].trim(), times = `<span class="times">×${lines.length}</span>`;
-    if (o.part === 'lyrics') return `<div class="plain">${esc(words)} ${times}</div>`;
-    const chords = parts.map((p) => p.m[1].trim().split(/\s+/).map((t) => chordBtn(t, o)).join(' ')).join('<i class="rs">·</i>');
-    return `<div class="ln rep"><span class="sg"><span class="c">${chords}</span><span class="l">${esc(words)}</span></span>${times}${jump}</div>`;
-  }
-
-  /** Curvy "go back" arrows: from each ↩ to the nearest @ above it in the same part (or the part's top). */
-  function drawJumps(b) {
-    b.querySelector(':scope > svg.jump')?.remove();
-    const marks = [...b.querySelectorAll('.jh, .jb')];
+  /** Curvy "go back" arrows down the left: from the start of each ↩A line to the start of the @A line (no letter: the @ above it in that part, or the part's top). */
+  function drawJumps(box) {
+    box.querySelector(':scope > svg.jump')?.remove();
+    const marks = [...box.querySelectorAll('.jh, .jb')];
     if (!marks.some((m) => m.classList.contains('jb'))) return;
-    const br = b.getBoundingClientRect();
-    if (!br.width || !b.offsetWidth) return;
-    const sc = br.width / b.offsetWidth, W = b.offsetWidth;
-    const at = (el, end) => { const r = el.getBoundingClientRect(); return { x: ((end ? r.right : r.right) - br.left) / sc, y: ((r.top + r.bottom) / 2 - br.top) / sc }; };
-    let d = '', heads = '';
+    const br = box.getBoundingClientRect();
+    if (!br.width || !box.offsetWidth) return;
+    const sc = br.width / box.offsetWidth;
+    if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
+    const lineOf = (el) => el.closest('.ln, .plain, .blk-label') || el;
+    const pos = (el) => { const r = el.getBoundingClientRect(), l = lineOf(el).getBoundingClientRect(); return { x: (l.left - br.left) / sc, y: ((r.top + r.bottom) / 2 - br.top) / sc }; };
+    let d = '', heads = '', n = 0;
     marks.forEach((m, i) => {
       if (!m.classList.contains('jb')) return;
+      const lab = m.dataset.j || '', blk = m.closest('.blk');
+      const ok = (t) => t.classList.contains('jh') && (t.dataset.j || '') === lab && (lab || t.closest('.blk') === blk);
       let t = null;
-      for (let k = i - 1; k >= 0 && !t; k--) if (marks[k].classList.contains('jh')) t = marks[k];
-      t = t || b.querySelector(':scope > .blk-label') || b.querySelector(':scope > .ln, :scope > .plain');
-      if (!t || t === m.closest('.ln, .plain')) return;
-      const a = at(m), z = at(t);
-      const x1 = a.x + 4, y1 = a.y, x2 = z.x + 6, y2 = z.y;
-      if (Math.abs(y1 - y2) < 4) return;
-      const cx = Math.min(W - 4, Math.max(x1, x2) + 26 + Math.min(40, Math.abs(y1 - y2) * 0.12));
-      d += `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2 + 9} ${y2} `;
-      heads += `<path d="M${x2 + 1} ${y2} L${x2 + 11} ${y2 - 5.5} L${x2 + 11} ${y2 + 5.5} Z"/>`;
+      for (let k = i - 1; k >= 0 && !t; k--) if (ok(marks[k])) t = marks[k];
+      if (!t && lab) t = marks.find(ok);
+      if (!t && !lab) t = blk.querySelector(':scope > .blk-label') || blk.querySelector(':scope > .ln, :scope > .plain');
+      if (!t || lineOf(t) === lineOf(m)) return;
+      const a = pos(m), z = pos(t);
+      if (Math.abs(a.x - z.x) > 60 || Math.abs(a.y - z.y) < 4) return; // in another column: no arrow
+      const xs = a.x - 5, xe = z.x - 4, gx = Math.max(2, Math.min(xs, xe) - 24 - (n++ % 3) * 10);
+      d += `M${xs} ${a.y} C${gx} ${a.y} ${gx} ${z.y} ${xe - 7} ${z.y} `;
+      heads += `<path d="M${xe} ${z.y} L${xe - 9} ${z.y - 5} L${xe - 9} ${z.y + 5} Z"/>`;
     });
-    if (!d) return;
-    b.insertAdjacentHTML('beforeend', `<svg class="jump" aria-hidden="true"><path class="jl" d="${d}"/>${heads}</svg>`);
+    if (d) box.insertAdjacentHTML('beforeend', `<svg class="jump" aria-hidden="true"><path class="jl" d="${d}"/>${heads}</svg>`);
   }
   const jumpSeen = new WeakSet();
   let jumpQueued = false;
@@ -649,8 +641,8 @@
     jumpQueued = true;
     setTimeout(() => { // a timer, not a frame callback: still runs when the page is in the background
       jumpQueued = false;
-      document.querySelectorAll('.blk').forEach((b) => {
-        if (!b.querySelector('.jb')) return;
+      new Set([...document.querySelectorAll('.blk')].map((b) => b.parentElement)).forEach((b) => {
+        if (!b || !b.querySelector('.jb')) { b?.querySelector(':scope > svg.jump')?.remove(); return; }
         if (!jumpSeen.has(b)) { jumpSeen.add(b); jumpRO.observe(b); }
         drawJumps(b);
       });
@@ -1749,7 +1741,8 @@ Jesus is the answer</pre>
           <p><b>Slash chords:</b> <code>1/5</code> means 1 over 5 in the bass. Keys see <code>1/5</code>; bass sees just <code>5</code>.</p>
           <p><b>Letter chords</b> like <code>G</code>, <code>C/E</code>, <code>Em</code> are fine too. They're turned into numbers using the song's key when you save.</p>
           <p><b>Sections:</b> put <code>Verse 1</code>, <code>Chorus</code>, <code>Bridge</code>… on their own line, or anything in braces like <code>{Vamp}</code>. Each gets its own colour. Lines starting with <code>#</code> are small notes.</p>
-          <p><b>Go back arrow:</b> put <code>@</code> at the end of the line to go back to, and <code>↩</code> at the end of the line where they go back from (or tap <b>@ Back here</b> and <b>↩ Go back</b>). A curvy arrow joins them. With no <code>@</code>, the arrow goes back to the top of that part.</p>
+          <p><b>Go back arrow:</b> put <code>@A</code> at the end of the line to go back to, and <code>↩A</code> at the end of the line where they go back from (or tap <b>@ Back here</b> and <b>↩ Go back</b>). A curvy arrow down the left joins them. Use a different letter for each one (<code>@B</code> / <code>↩B</code>…), even into another part. A <code>↩</code> with no letter goes back to the top of that part.</p>
+          <p><b>Repeats:</b> put <code>x2</code> at the end of a line and it shows as a small tag.</p>
         </details>
       </div>`;
 
@@ -1831,12 +1824,21 @@ Jesus is the answer</pre>
       let ins = b.dataset.ins;
       if (ins === '[ ]') ins = '[]', b.dataset.back = '1'; else delete b.dataset.back;
       if (b.dataset.jump) {
-        // goes at the end of the line the cursor is on
+        // goes at the end of the line the cursor is on. @ gets the next free letter; ↩ takes the letter of the nearest @ above
         const v = ta.value, eol = v.indexOf('\n', end) < 0 ? v.length : v.indexOf('\n', end);
         const sol = v.lastIndexOf('\n', start - 1) + 1, cur = v.slice(sol, eol);
-        if (!splitJumps(cur).marks.includes(b.dataset.jump)) {
+        const all = v.split('\n').map((l) => splitJumps(l).marks).flat();
+        let mark;
+        if (b.dataset.jump === '@') {
+          const used = new Set(all.filter((k) => k[0] === '@').map((k) => k.slice(1).toUpperCase()));
+          mark = '@' + ([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((c) => !used.has(c)) || '');
+        } else {
+          const above = v.slice(0, eol).split('\n').map((l) => splitJumps(l).marks).flat().filter((k) => k[0] === '@');
+          mark = '↩' + (above.length ? above[above.length - 1].slice(1) : '');
+        }
+        if (!splitJumps(cur).marks.some((k) => k[0] === mark[0])) {
           const trimmed = cur.replace(/\s+$/, '');
-          ta.setRangeText((trimmed ? trimmed + ' ' : '') + b.dataset.jump, sol, eol, 'end');
+          ta.setRangeText((trimmed ? trimmed + ' ' : '') + mark, sol, eol, 'end');
         }
         ta.focus(); draw(); return;
       }
