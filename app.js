@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 60; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 61; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -451,7 +451,15 @@
 
   /* ================= chart parsing ================= */
   const SECTION_RE = /^\s*(?:\{\s*(.+?)\s*\}|((?:verse|chorus|pre[- ]?chorus|post[- ]?chorus|bridge|intro|outro|tag|ending|interlude|refrain|coda|vamp|instrumental|hook|turnaround|breakdown)(?:\s*\d+)?(?:\s*\(.*\))?)\s*:?|<\s*([^<>]+?)\s*>)\s*$/i;
-  const FILLER_RE = /^(?:\|+|-|\/|%|x\d+|\(x\d+\)|N\.?C\.?)$/i;
+  const FILLER_RE = /^(?:\|+|-|\/|%|x\d+|\(x\d+\)|N\.?C\.?|↩|@)$/i;
+  // "Go back" arrows: @ at the end of a line marks where to go back to, ↩ at the end of a line is where the arrow starts
+  const JUMP_END = /(^|[\s\]])(↩|@)\s*$/;
+  function splitJumps(line) {
+    const marks = [];
+    let m;
+    while ((m = JUMP_END.exec(line))) { marks.unshift(m[2]); line = line.slice(0, m.index + m[1].length).replace(/\s+$/, ''); }
+    return { line, marks };
+  }
   const isChordTok = (t) => !!(parseNum(t) || parseLetter(t) || customFor(splitBass(normTok(t))[0]));
 
   function isChordLine(line) {
@@ -469,6 +477,8 @@
     const inside = toks.filter((x) => x.i < len), beyond = toks.filter((x) => x.i >= len);
     for (let j = inside.length - 1; j >= 0; j--) out = out.slice(0, inside[j].i) + `[${inside[j].t}]` + out.slice(inside[j].i);
     for (const x of beyond) out += ` [${x.t}]`;
+    const jm = splitJumps(chordLine.trimEnd()).marks; // an arrow mark typed on the chord line stays with the line
+    if (jm.length && !splitJumps(out).marks.length) out += ' ' + jm.join(' ');
     return out;
   }
 
@@ -539,12 +549,16 @@
   function renderLine(line, o) {
     if (!line.trim()) return '<div class="gap"></div>';
     if (line.trim().startsWith('#')) return `<div class="note">${esc(line.trim().replace(/^#+\s*/, ''))}</div>`;
+    const sj = splitJumps(line);
+    line = sj.line;
+    const jump = o.part === 'lyrics' ? '' : sj.marks.map((k) => (k === '@' ? '<span class="jh"></span>' : '<span class="jb" title="Go back"></span>')).join('');
+    if (!line.trim()) return jump ? `<div class="ln only">${jump}</div>` : '';
     const segs = parseInline(line);
     if (o.part === 'lyrics') {
       const t = segs.map((s) => s.text).join('').replace(/\s+/g, ' ').trim();
       return t ? `<div class="plain">${esc(t)}</div>` : '';
     }
-    if (!segs.some((s) => s.chord !== null)) return `<div class="plain">${esc(line)}</div>`;
+    if (!segs.some((s) => s.chord !== null)) return `<div class="plain">${esc(line)}${jump}</div>`;
     const hasText = segs.some((s) => s.text.trim());
     let html = `<div class="ln${hasText ? '' : ' only'}">`;
     for (const s of segs) {
@@ -556,7 +570,7 @@
         html += `<span class="sg">${c}<span class="l">${esc(w)}</span></span>`;
       });
     }
-    return html + '</div>';
+    return html + jump + '</div>';
   }
 
   function renderChart(text, o) {
@@ -581,6 +595,55 @@
     }
     return html;
   }
+
+  /** Curvy "go back" arrows: from each ↩ to the nearest @ above it in the same part (or the part's top). */
+  function drawJumps(b) {
+    b.querySelector(':scope > svg.jump')?.remove();
+    const marks = [...b.querySelectorAll('.jh, .jb')];
+    if (!marks.some((m) => m.classList.contains('jb'))) return;
+    const br = b.getBoundingClientRect();
+    if (!br.width || !b.offsetWidth) return;
+    const sc = br.width / b.offsetWidth, W = b.offsetWidth;
+    const at = (el, end) => { const r = el.getBoundingClientRect(); return { x: ((end ? r.right : r.right) - br.left) / sc, y: ((r.top + r.bottom) / 2 - br.top) / sc }; };
+    let d = '', heads = '';
+    marks.forEach((m, i) => {
+      if (!m.classList.contains('jb')) return;
+      let t = null;
+      for (let k = i - 1; k >= 0 && !t; k--) if (marks[k].classList.contains('jh')) t = marks[k];
+      t = t || b.querySelector(':scope > .blk-label') || b.querySelector(':scope > .ln, :scope > .plain');
+      if (!t || t === m.closest('.ln, .plain')) return;
+      const a = at(m), z = at(t);
+      const x1 = a.x + 4, y1 = a.y, x2 = z.x + 6, y2 = z.y;
+      if (Math.abs(y1 - y2) < 4) return;
+      const cx = Math.min(W - 4, Math.max(x1, x2) + 26 + Math.min(40, Math.abs(y1 - y2) * 0.12));
+      d += `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2 + 9} ${y2} `;
+      heads += `<path d="M${x2 + 1} ${y2} L${x2 + 11} ${y2 - 5.5} L${x2 + 11} ${y2 + 5.5} Z"/>`;
+    });
+    if (!d) return;
+    b.insertAdjacentHTML('beforeend', `<svg class="jump" aria-hidden="true"><path class="jl" d="${d}"/>${heads}</svg>`);
+  }
+  const jumpSeen = new WeakSet();
+  let jumpQueued = false;
+  function redrawJumps() {
+    if (jumpQueued) return;
+    jumpQueued = true;
+    setTimeout(() => { // a timer, not a frame callback: still runs when the page is in the background
+      jumpQueued = false;
+      document.querySelectorAll('.blk').forEach((b) => {
+        if (!b.querySelector('.jb')) return;
+        if (!jumpSeen.has(b)) { jumpSeen.add(b); jumpRO.observe(b); }
+        drawJumps(b);
+      });
+    }, 0);
+  }
+  const jumpRO = new ResizeObserver(redrawJumps);
+  const onlyArrows = (n) => n.nodeType === 1 && n.matches('svg.jump');
+  new MutationObserver((list) => {
+    if (list.every((r) => r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(onlyArrows))) return;
+    redrawJumps();
+  }).observe(document.body, { childList: true, subtree: true });
+  addEventListener('resize', redrawJumps);
+  document.fonts?.ready.then(redrawJumps);
 
   function chordsUsed(text, o) {
     const seen = new Set(), out = [];
@@ -1588,7 +1651,7 @@
   const CHORD_GROUPS = () => [
     { label: 'Chords', sets: [{ items: ['1', '2', '3', '4', '5', '6', '7'] }, { items: [...new Set([...language.custom.map((c) => c.name).filter(Boolean), 'b7', 'b3', 'b6', '#4'])] }] },
     { label: 'Bass', sets: [{ items: ['5/4', '1/5', '4/1', '1/3', '4/5', '5/7', '2/5', '6/5', 'b7/5'] }, { kind: 'sym', items: ['[ ]', '♭', '♯', 'maj', 'min', 'm', '7', 'maj7', 'sus2', 'sus4', 'add9', '+', '°', '/'] }] },
-    { label: 'Parts', sets: [{ kind: 'own', items: ['<Your own>'] }, { kind: 'sec', items: ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Tag', 'Turnaround', 'Interlude', 'Instrumental', 'Refrain', 'Vamp', 'Outro', 'Ending'] }] },
+    { label: 'Parts', sets: [{ kind: 'jump', items: ['@ Back here', '↩ Go back'] }, { kind: 'own', items: ['<Your own>'] }, { kind: 'sec', items: ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Tag', 'Turnaround', 'Interlude', 'Instrumental', 'Refrain', 'Vamp', 'Outro', 'Ending'] }] },
   ];
 
   function viewEditor(id) {
@@ -1640,6 +1703,7 @@
               ${CHORD_GROUPS().map((g) => `<div class="cb-group"><span class="cb-label">${g.label}</span><div class="cb-row">${g.sets.map((st) => st.items.map((x) => st.kind === 'own' ? `<button type="button" class="secb own" data-own="1" title="Make your own section, e.g. &lt;Way Maker&gt;">${esc(x)}</button>`
                 : st.kind === 'sec'
                 ? `<button type="button" class="secb" data-sec="${esc(x)}">${esc(x)}</button>`
+                : st.kind === 'jump' ? `<button type="button" class="secb jumpb" data-jump="${esc(x[0])}" title="${x[0] === '@' ? 'Put at the end of the line to go back to' : 'Put at the end of the line the arrow starts from'}">${esc(x)}</button>`
                 : st.kind === 'sym' ? `<button type="button" class="symb" data-ins="${esc(x)}" title="Type ${esc(x)}">${esc(x)}</button>`
                 : `<button type="button" data-ins="[${esc(x)}]">${esc(prettyName(x))}</button>`).join('')).join('<i class="cb-sep"></i>')}</div></div>`).join('')}
               <button type="button" class="cb-toggle" id="cbToggle" aria-label="Hide buttons">${icon('chevU')}</button>
@@ -1665,6 +1729,7 @@ Jesus is the answer</pre>
           <p><b>Slash chords:</b> <code>1/5</code> means 1 over 5 in the bass. Keys see <code>1/5</code>; bass sees just <code>5</code>.</p>
           <p><b>Letter chords</b> like <code>G</code>, <code>C/E</code>, <code>Em</code> are fine too. They're turned into numbers using the song's key when you save.</p>
           <p><b>Sections:</b> put <code>Verse 1</code>, <code>Chorus</code>, <code>Bridge</code>… on their own line, or anything in braces like <code>{Vamp}</code>. Each gets its own colour. Lines starting with <code>#</code> are small notes.</p>
+          <p><b>Go back arrow:</b> put <code>@</code> at the end of the line to go back to, and <code>↩</code> at the end of the line where they go back from (or tap <b>@ Back here</b> and <b>↩ Go back</b>). A curvy arrow joins them. With no <code>@</code>, the arrow goes back to the top of that part.</p>
         </details>
       </div>`;
 
@@ -1745,6 +1810,16 @@ Jesus is the answer</pre>
       const start = ta.selectionStart, end = ta.selectionEnd;
       let ins = b.dataset.ins;
       if (ins === '[ ]') ins = '[]', b.dataset.back = '1'; else delete b.dataset.back;
+      if (b.dataset.jump) {
+        // goes at the end of the line the cursor is on
+        const v = ta.value, eol = v.indexOf('\n', end) < 0 ? v.length : v.indexOf('\n', end);
+        const sol = v.lastIndexOf('\n', start - 1) + 1, cur = v.slice(sol, eol);
+        if (!splitJumps(cur).marks.includes(b.dataset.jump)) {
+          const trimmed = cur.replace(/\s+$/, '');
+          ta.setRangeText((trimmed ? trimmed + ' ' : '') + b.dataset.jump, sol, eol, 'end');
+        }
+        ta.focus(); draw(); return;
+      }
       if (b.dataset.own) {
         const before = ta.value[start - 1], after = ta.value[end];
         const lead = before && before !== '\n' ? '\n' : '';

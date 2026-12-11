@@ -926,3 +926,13 @@ body.stage .controls, body.stage .chart-card { background: transparent; backdrop
 /* a run like 1-2-3: every chord in it the same small size */
 .chart .c .run { font-size: .78em; }
 .chart .c .run i { font-style: normal; opacity: .55; padding: 0 1px; }
+
+/* go back arrows */
+.chart .jh, .chart .jb { display: inline-block; width: 1px; flex: none; align-self: flex-end; vertical-align: middle; }
+.chart .jh { height: 1.38em; }
+.chart .jb { height: 1.05em; margin-bottom: 0; }
+.chart .ln:not(.only) .jb { height: 1.38em; }
+.chart svg.jump { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--chord); }
+.chart svg.jump .jl { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 5 4; }
+.chart svg.jump path:not(.jl) { fill: currentColor; }
+body.bass .chart svg.jump { color: var(--bass); }

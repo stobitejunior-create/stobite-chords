@@ -74,6 +74,7 @@ Keyboard: Space = scroll, ←/→ = next/previous song in a setlist, M = metrono
 - A quick run of chords joined with dashes, e.g. `[1-2-3]`, shows as separate chords, all the same small size (each one can be tapped).
 - `maj` after any number is the major chord of that note (`3maj`), `min` the minor chord (`1min`). Capitals, `major` / `minor` and a space before it (`3 maj`) all work, and so do sus chords (`5sus4`, `6sus2`).
 - Slash chords are chord / bass (`1/3`). If the chord type is on the second number, that one is the chord and the first is the bass: `5#/3maj` = 3 major with 5♯ in the bass.
+- Go back arrow: `@` at the end of a line marks where to go back to, `↩` at the end of a line is where the arrow starts (editor buttons **@ Back here** / **↩ Go back**). A curvy arrow joins them; with no `@` it points to the top of that part. Hidden in the Lyrics view.
 - Letter chords (`G`, `C/E`) are converted to numbers using the song key when you save.
 - Section lines: `Verse 1`, `Chorus`, `Bridge`, `{Anything}`, or your own in angle brackets such as `<Way Maker>` (each gets its own colour, like a verse or chorus). A line starting with `#` is a note.
 
