@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 65; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 66; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -694,6 +694,25 @@
   }
 
   const stripChords = (t) => String(t || '').replace(/\[[^\]]*\]/g, '');
+
+  /** Settings button: throw away the saved copy of the app and load the newest one. Songs and settings are kept. */
+  async function forceUpdate(e) {
+    const b = e?.currentTarget;
+    if (!navigator.onLine) { toast('You need the internet to get the newest version.'); return; }
+    if (b) { b.disabled = true; b.textContent = 'Getting the newest version…'; }
+    try {
+      const src = await (await fetch(`app.js?fresh=${Date.now()}`, { cache: 'no-store' })).text();
+      const v = +(/APP_VERSION = (\d+)/.exec(src) || [])[1];
+      for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
+      for (const k of await caches.keys()) if (k.startsWith('stobite-chords')) await caches.delete(k);
+      await Promise.all(['./', 'index.html', 'app.js', 'styles.css', 'sw.js', 'songs.js', 'config.js'].map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+      toast(v > APP_VERSION ? `Updating to version ${v}…` : `You have the newest version (${APP_VERSION}). Reloading…`);
+      setTimeout(() => location.reload(), 700);
+    } catch {
+      toast('Couldn’t reach the internet. Try again in a moment.');
+      if (b) { b.disabled = false; b.textContent = 'Get the newest version'; }
+    }
+  }
 
   /* ================= shell ================= */
   const state = { part: prefs.part, route: null, query: '', tag: null, selecting: false, selected: new Set(), visible: [], song: null, set: null, setIdx: 0, viewKey: null, viewKeyFor: null, scrollMode: false, wake: null };
@@ -2201,8 +2220,10 @@ Jesus is the answer</pre>
           ${team ? '' : `<div class="srow"><div><b>Erase everything</b><small>Removes all songs and setlists from this device</small></div>
             <button class="btn danger" id="wipe">${icon('trash')}Erase</button></div>`}`)}
         <p class="about"><b>Stobite Chords</b> <span class="ver">version ${APP_VERSION}</span> · ${team ? `Songs are shared with ${esc(team.name)} and kept on this device for offline use.` : 'Your songs stay on this device.'}<br>Keyboard: Space scroll · ←/→ setlist · M metronome · F stage · +/− size</p>
+        <p class="about"><button class="btn soft" id="getUpdate">${icon('download')}Get the newest version</button></p>
       </div>`;
     for (const d of $$('.set-sec')) d.addEventListener('toggle', () => { state.setOpen[d.dataset.sec] = d.open; });
+    $('#getUpdate').addEventListener('click', forceUpdate);
     $('#snd').addEventListener('click', () => { prefs.metroSound = !prefs.metroSound; savePrefs(); viewSettings(); });
     $('#restore').addEventListener('click', () => { mergeAll({ songs: STARTER_SONGS.map((s) => ({ ...s, tags: [...s.tags], updated: Date.now() })), setlists: [] }); viewSettings(); });
     bindTeamCard();
