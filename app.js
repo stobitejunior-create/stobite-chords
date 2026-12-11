@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 64; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 65; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -627,7 +627,7 @@
       if (!t || lineOf(t) === lineOf(m)) return;
       const a = pos(m), z = pos(t);
       if (Math.abs(a.x - z.x) > 60 || Math.abs(a.y - z.y) < 4) return; // in another column: no arrow
-      const xs = a.x - 5, xe = z.x - 4, gx = Math.max(2, Math.min(xs, xe) - 24 - (n++ % 3) * 10);
+      const xs = a.x - 5, xe = z.x - 4, gx = Math.max(-30, Math.min(xs, xe) - 44 - (n++ % 3) * 9);
       d += `M${xs} ${a.y} C${gx} ${a.y} ${gx} ${z.y} ${xe - 7} ${z.y} `;
       heads += `<path d="M${xe} ${z.y} L${xe - 9} ${z.y - 5} L${xe - 9} ${z.y + 5} Z"/>`;
     });
