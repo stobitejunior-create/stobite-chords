@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 61; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 62; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -590,10 +590,30 @@
       if (!b.name && !b.lines.length) continue;
       html += `<section class="blk k-${b.name ? (b.own ? 'own' : sectionKind(b.name)) : 'none'}"${b.own ? ` style="--k:hsl(${hueOf(b.name)} 68% 52%)"` : ''}>`;
       if (b.name) html += `<div class="blk-label">${esc(b.name)}</div>`;
-      for (const line of b.lines) html += renderLine(line, o);
+      // the same words on lines next to each other ("Every praise" x4 with different chords) share one row, to save scrolling
+      const words = (l) => (l.trim().startsWith('#') ? '' : splitJumps(l).line.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().toLowerCase());
+      for (let i = 0; i < b.lines.length; i++) {
+        const w = words(b.lines[i]);
+        let j = i;
+        while (w && j + 1 < b.lines.length && words(b.lines[j + 1]) === w) j++;
+        if (j > i) { html += renderRepeat(b.lines.slice(i, j + 1), o); i = j; }
+        else html += renderLine(b.lines[i], o);
+      }
       html += '</section>';
     }
     return html;
+  }
+
+  /** Neighbouring lines with the same words: one chord each -> "4 · 5 · 6 · 7 / Every praise ×4"; otherwise side by side. */
+  function renderRepeat(lines, o) {
+    const parts = lines.map((l) => { const sj = splitJumps(l); return { sj, m: /^\s*\[([^\]]+)\]([^[\]]*)$/.exec(sj.line) }; });
+    const marks = parts.flatMap((p) => p.sj.marks);
+    const jump = o.part === 'lyrics' ? '' : [...new Set(marks)].map((k) => (k === '@' ? '<span class="jh"></span>' : '<span class="jb" title="Go back"></span>')).join('');
+    if (!parts.every((p) => p.m)) return `<div class="pack">${lines.map((l) => renderLine(l, o)).join('')}</div>`;
+    const words = parts[0].m[2].trim(), times = `<span class="times">×${lines.length}</span>`;
+    if (o.part === 'lyrics') return `<div class="plain">${esc(words)} ${times}</div>`;
+    const chords = parts.map((p) => p.m[1].trim().split(/\s+/).map((t) => chordBtn(t, o)).join(' ')).join('<i class="rs">·</i>');
+    return `<div class="ln rep"><span class="sg"><span class="c">${chords}</span><span class="l">${esc(words)}</span></span>${times}${jump}</div>`;
   }
 
   /** Curvy "go back" arrows: from each ↩ to the nearest @ above it in the same part (or the part's top). */
