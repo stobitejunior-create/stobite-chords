@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 63; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 64; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -591,13 +591,12 @@
       cur.lines.push(line);
     }
     blocks.push(cur);
-    const hasJumps = o.part !== 'lyrics' && /(^|[\s\]])↩\w*\s*$/mu.test(String(text || '')); // room on the left for the arrows
     let html = '';
     for (const b of blocks) {
       while (b.lines.length && !b.lines[0].trim()) b.lines.shift();
       while (b.lines.length && !b.lines[b.lines.length - 1].trim()) b.lines.pop();
       if (!b.name && !b.lines.length) continue;
-      html += `<section class="blk${hasJumps ? ' jumps' : ''} k-${b.name ? (b.own ? 'own' : sectionKind(b.name)) : 'none'}"${b.own ? ` style="--k:hsl(${hueOf(b.name)} 68% 52%)"` : ''}>`;
+      html += `<section class="blk k-${b.name ? (b.own ? 'own' : sectionKind(b.name)) : 'none'}"${b.own ? ` style="--k:hsl(${hueOf(b.name)} 68% 52%)"` : ''}>`;
       if (b.name) html += `<div class="blk-label">${esc(b.name)}</div>`;
       for (const line of b.lines) html += renderLine(line, o);
       html += '</section>';

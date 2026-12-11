@@ -939,5 +939,3 @@ body.bass .chart svg.jump { color: var(--bass); }
 
 .chart .times { display: inline-block; align-self: flex-end; vertical-align: .08em; font-size: .62em; font-weight: 800; color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); border-radius: 999px; padding: .12em .6em; margin: 0 0 .3em .5em; line-height: 1.3; }
 .chart .only .times { margin-bottom: .1em; }
-.blk.jumps { padding-left: 50px; }
-.blk.jumps.k-none { padding-left: 38px; }
