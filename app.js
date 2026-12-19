@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 66; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 67; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1706,12 +1706,12 @@
           <div class="fields">
             <label class="field full">Title<input name="title" required value="${esc(s.title)}" placeholder="Song title"></label>
             <div class="field full">Artist / writer
-              <select name="artistSel" aria-label="Artist"></select>
+              <span class="apick"><select name="artistSel" aria-label="Artist"></select></span>
               <input type="hidden" name="artist" value="${esc(s.artist)}">
               <div id="portraitBox"></div></div>
             <div class="field full">Featuring (optional)
               <div class="feat-chips" id="featChips"></div>
-              <select name="featSel" aria-label="Add a featured artist"></select>
+              <span class="apick"><select name="featSel" aria-label="Add a featured artist"></select></span>
               <input type="hidden" name="featuring" value="${esc(s.featuring || '')}"></div>
             <label class="field">Original key<select name="key"><option value=""${s.key ? '' : ' selected'}>Not set</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.key ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
             <label class="field">We play it in<select name="playKey"><option value="">Same as original</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.playKey ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
@@ -3508,9 +3508,70 @@ Jesus is the answer</pre>
   }
 
   /** Add or edit an artist: name + portrait. Renaming also renames them on their songs. */
+  /* Artist boxes (.apick) open a searchable list instead of the long system menu. The <select> underneath still holds the choice. */
+  let newArtistName = ''; // what was typed in the search, carried into "New artist"
+  function openArtistPicker(sel) {
+    if ($('dialog.artist-pick[open]')) return;
+    const plain = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+    const all = [...sel.options].filter((x) => x.value && x.value !== '__new').map((x) => {
+      const a = artistByName(x.textContent);
+      return { value: x.value, name: x.textContent, key: plain(x.textContent), photo: a ? a.photo : '', uses: a ? songsBy(a).length : 0 };
+    });
+    const top = all.length > 12 ? [...all].filter((a) => a.uses).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).slice(0, 6) : [];
+    const d = modal(`
+      <h2>${sel.name === 'featSel' ? 'Add a featured artist' : 'Choose the artist'}</h2>
+      <div class="searchbar sm">${icon('search')}<input type="search" placeholder="Type a name…" aria-label="Search artists" autocomplete="off" autocapitalize="words" spellcheck="false" autofocus></div>
+      <div class="ap-list"></div>
+      <div class="row" style="justify-content:space-between">${sel.value ? '<button type="button" class="btn ghost" data-v="">No artist</button>' : '<span></span>'}<form method="dialog"><button class="btn ghost">Cancel</button></form></div>`, 'artist-pick');
+    const inp = $('input', d), box = $('.ap-list', d);
+    const row = (a) => `<button type="button" class="ap-row${a.value === sel.value ? ' on' : ''}" data-v="${esc(a.value)}"><span class="pthumb">${a.photo ? `<img src="${esc(a.photo)}" alt="" loading="lazy">` : icon('mic')}</span><b>${esc(a.name)}</b>${a.value === sel.value ? icon('check') : ''}</button>`;
+    const grid = (l) => `<div class="ap-grid">${l.map(row).join('')}</div>`;
+    const mark = (b) => { $('.ap-row.at', d)?.classList.remove('at'); if (b) { b.classList.add('at'); b.scrollIntoView({ block: 'nearest' }); } };
+    const draw = () => {
+      const typed = inp.value.trim(), q = plain(typed);
+      // names that start with it, then any word in the name that starts with it, then anywhere in the name
+      const rank = (a) => (a.key.startsWith(q) ? 0 : a.key.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)) ? 1 : a.key.includes(q) ? 2 : 9);
+      const add = `<button type="button" class="ap-row add" data-v="__new"><span class="pthumb">${icon('plus')}</span><b>${typed ? `Add “${esc(typed)}”` : 'Add a new artist'}</b></button>`;
+      if (!q) box.innerHTML = `${top.length ? `<h3>Most used</h3>${grid(top)}<h3>Everyone</h3>` : ''}${grid(all)}${add}`;
+      else {
+        const hits = all.map((a) => ({ a, r: rank(a) })).filter((x) => x.r < 9).sort((x, y) => x.r - y.r || x.a.name.localeCompare(y.a.name)).map((x) => x.a);
+        const have = artists.some((a) => plain(a.name) === q); // already on the list: no second copy
+        box.innerHTML = `${hits.length ? grid(hits) : `<p>${artists.some((a) => plain(a.name).includes(q)) ? 'Already on this song.' : 'No artist by that name.'}</p>`}${have ? '' : add}`;
+        mark($('.ap-row', box));
+      }
+      box.scrollTop = 0;
+    };
+    const choose = (v) => {
+      const typed = inp.value.trim();
+      d.close();
+      if (v === sel.value) return;
+      sel.value = v;
+      newArtistName = v === '__new' ? typed : '';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      newArtistName = '';
+    };
+    inp.addEventListener('input', draw);
+    inp.addEventListener('keydown', (e) => {
+      const rows = $$('.ap-row', box), i = rows.findIndex((b) => b.classList.contains('at'));
+      if (e.key === 'Enter') { e.preventDefault(); if (i >= 0) choose(rows[i].dataset.v); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mark(rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]); }
+    });
+    d.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) choose(b.dataset.v); });
+    draw();
+    inp.focus();
+  }
+  document.addEventListener('click', (e) => {
+    const w = e.target.closest?.('.apick') || $('.apick', e.target.closest?.('label') || document.createElement('i')); // the label's words count too
+    if (w) { e.preventDefault(); openArtistPicker($('select', w)); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!e.target.matches?.('.apick select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.length === 1 || ['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openArtistPicker(e.target); }
+  });
+
   function openArtistEditor(a, done) {
     const isNew = !a;
-    const draft = { name: a ? a.name : '', photo: a ? a.photo : '', src: a ? a.src : '' };
+    const draft = { name: a ? a.name : newArtistName, photo: a ? a.photo : '', src: a ? a.src : '' };
     const uses = a ? songsBy(a).length : 0;
     const d = modal(`
       <h2>${isNew ? 'New artist' : 'Edit artist'}</h2>
@@ -4311,7 +4372,7 @@ Jesus is the answer</pre>
         <section class="card">
           <h2>Check the songs</h2>
           <p class="sub" style="font-size:14.5px;margin-bottom:12px">${drafts.length} page${drafts.length === 1 ? '' : 's'} read. Fix any titles, choose the artist and key, and correct mistakes in the words. Chord numbers written above the words are read too and shown as [1] [4] before the word they sit over, so check those. Songs added without chords are tagged <b>Needs chords</b>.</p>
-          <label class="field">Artist for all of them (optional)<select id="allArtist">${artistOptions('')}</select></label>
+          <label class="field">Artist for all of them (optional)<span class="apick"><select id="allArtist">${artistOptions('')}</select></span></label>
         </section>
         ${drafts.map((d, i) => {
           const merged = d.merge && i > 0;
@@ -4321,7 +4382,7 @@ Jesus is the answer</pre>
             ${i > 0 ? `<label class="check"><input type="checkbox" data-d="merge"${merged ? ' checked' : ''}> This is the same song as the page above</label>` : ''}
             ${merged ? '' : `<div class="fields" style="margin-top:12px">
               <label class="field full">Title<input data-d="title" value="${esc(d.title)}" placeholder="Song title"></label>
-              <label class="field" style="grid-column: span 2">Artist<select data-d="artist">${artistOptions(d.artist)}</select></label>
+              <label class="field" style="grid-column: span 2">Artist<span class="apick"><select data-d="artist">${artistOptions(d.artist)}</select></span></label>
               <label class="field">Key<select data-d="key">${keyOptions(d.key)}</select></label>
             </div>${dup ? '<p class="warn" style="margin-top:8px">You already have a song with this title.</p>' : ''}`}
             ${d.intro && !merged ? `<label class="field full" style="margin-top:12px">Intro chords<textarea data-d="intro" rows="${Math.min(5, d.intro.split('\n').length + 1)}">${esc(d.intro)}</textarea></label>` : ''}
