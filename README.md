@@ -57,7 +57,7 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - Lost the team code? Settings → Team → Find our team (admin password) lists every team with its code.
 - Delete a song from its page, or tap Select in the library to delete several at once (with Undo).
 - Keys, Bass (bass note only) or Lyrics-only view.
-- Setlists with a date, notes and a key per song. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
+- Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
 - Full screen with a play button for auto-scroll (speed set in Settings, adjustable while scrolling), and a metronome with a click or a flash only.
 - Tap tempo, colour-coded sections, a summary of the chords used, and print.
 - Light and dark themes. The screen stays on while a song is open.

@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 68; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 69; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -809,6 +809,7 @@
     document.body.classList.toggle('focus', r.name === 'song' || r.name === 'edit' || r.name === 'scan');
     document.body.classList.remove('bass', 'lyrics');
     renderNav();
+    if (r.name !== 'set') editingSet = '';
     if (r.name !== 'songs') { state.selecting = false; state.selected = new Set(); $('#selbar')?.remove(); }
     if (r.name === 'songs') viewSongs(r.fav);
     else if (r.name === 'sets') viewSets();
@@ -1539,6 +1540,8 @@
     return set;
   }
 
+  let editingSet = ''; // id of the setlist open for editing; every other setlist shows as a clean list
+
   function viewSets() {
     document.title = 'Setlists · Stobite Chords';
     const list = [...setlists].sort(bySetDate);
@@ -1559,22 +1562,55 @@
         }).join('')}</div>`
           : emptyState('list', 'Plan your next service', 'Group songs into a setlist, choose the key for each one, then flip through them on stage.', `<button class="btn primary" id="newSet2">${icon('plus')}New setlist</button>`)}
       </div>`;
-    const make = () => { const s = newSet(); go('#/set/' + enc(s.id)); };
+    const make = () => { const s = newSet(); editingSet = s.id; go('#/set/' + enc(s.id)); };
     $('#newSet').addEventListener('click', make);
     $('#newSet2')?.addEventListener('click', make);
+  }
+
+  /** The setlist as a plain list to read and play from. Edit opens the controls. */
+  function showSet(set) {
+    const n = set.items.length;
+    let part = '';
+    const rows = set.items.map((it, i) => {
+      const s = byId(it.songId), key = s && (it.key || s.key);
+      const head = PARTS[it.part] && it.part !== part ? `<div class="part-h"><h2>${PARTS[part = it.part]}</h2></div>` : '';
+      return head + (s ? `<a class="set-item" href="#/set/${enc(set.id)}/${i}" style="--h:${hueOf(s.title)}">
+          <span class="num">${i + 1}</span>
+          <span class="si-body"><b>${esc(s.title)}</b><small>${esc(byline(s))}${s.tempo ? ` · ${esc(s.tempo)} bpm` : ''}</small></span>
+          ${key ? `<span class="si-keyv">${esc(prettyKey(key))}</span>` : ''}</a>`
+        : `<div class="set-item" style="--h:0"><span class="num">${i + 1}</span><span class="si-body"><b>Missing song</b><small>It was deleted from the library</small></span></div>`);
+    }).join('');
+    main.innerHTML = `
+      <header class="topbar">
+        <a class="btn ghost" href="#/sets">${icon('chevL')}<span>Setlists</span></a>
+        <div class="tb-actions">
+          <button class="btn ghost icon-only" id="shareSet" title="Share setlist">${icon('share')}</button>
+          <button class="btn soft" id="editSet">${icon('edit')}<span>Edit</span></button>
+          <a class="btn primary" href="#/set/${enc(set.id)}/0">${icon('play', 'fill')}<span>Start</span></a>
+        </div>
+      </header>
+      <div class="content narrow set-view">
+        <h1>${esc(set.name)}</h1>
+        <p class="sub">${set.date ? `${esc(dateParts(set.date).long)} · ` : ''}${n} song${n === 1 ? '' : 's'}</p>
+        ${(set.notes || '').trim() ? `<p class="set-notes">${esc(set.notes.trim())}</p>` : ''}
+        <div class="set-items">${rows}</div>
+      </div>`;
+    $('#shareSet').addEventListener('click', () => openShare(set.items.map((it) => byId(it.songId)).filter(Boolean), `“${set.name}”`, [set]));
+    $('#editSet').addEventListener('click', () => { editingSet = set.id; viewSet(set.id); window.scrollTo(0, 0); });
   }
 
   function viewSet(id) {
     const set = setById(id);
     if (!set) { go('#/sets'); return; }
     document.title = `${set.name} · Stobite Chords`;
+    if (!set.items.length) editingSet = set.id; // nothing to show yet, so go straight to adding songs
+    if (editingSet !== set.id) { showSet(set); return; }
     main.innerHTML = `
       <header class="topbar">
         <a class="btn ghost" href="#/sets">${icon('chevL')}<span>Setlists</span></a>
         <div class="tb-actions">
-          <button class="btn ghost icon-only" id="shareSet" title="Share setlist">${icon('share')}</button>
           <button class="btn ghost icon-only danger" id="delSet" title="Delete setlist">${icon('trash')}</button>
-          <a class="btn primary" id="startSet" href="#/set/${enc(set.id)}/0">${icon('play', 'fill')}<span>Start</span></a>
+          <button class="btn primary" id="doneSet">Done</button>
         </div>
       </header>
       <div class="content narrow">
@@ -1595,7 +1631,10 @@
     $('#setName').addEventListener('change', renderNav);
     $('#setDate').addEventListener('change', (e) => { set.date = e.target.value; save(); });
     $('#setNotes').addEventListener('input', (e) => { set.notes = e.target.value; save(); });
-    $('#shareSet').addEventListener('click', () => openShare(set.items.map((it) => byId(it.songId)).filter(Boolean), `“${set.name}”`, [set]));
+    $('#doneSet').addEventListener('click', () => {
+      if (!set.items.length) { go('#/sets'); return; }
+      editingSet = ''; viewSet(set.id); window.scrollTo(0, 0);
+    });
     $('#delSet').addEventListener('click', () => {
       if (!confirm(`Delete the setlist “${set.name}”? Your songs stay in the library.`)) return;
       trashPut('sets', set);
@@ -1625,7 +1664,6 @@
         ? `${inPart('worship') && inPart('praise') ? `<button class="btn ghost" data-split="swap">${PARTS[otherPart(first)]} first</button>` : ''}<button class="btn ghost" data-split="off">Remove split</button>`
         : `<button class="btn soft" data-split="on">Split Worship / Praise</button>`;
       $('#setCount').textContent = `${n} song${n === 1 ? '' : 's'}`;
-      $('#startSet').toggleAttribute('disabled', !n);
       const rows = set.items.map((it, i) => {
         const s = byId(it.songId);
         if (!s) {
