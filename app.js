@@ -55,7 +55,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 67; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 68; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1071,7 +1071,7 @@
         <section class="hero" style="--h:${hueOf(s.title)}">
           ${prefs.pictures !== 'key' && s.artist ? avHTML(s, 'hero-av') : ''}
           <div>
-            ${set ? `<a class="eyebrow" href="#/set/${enc(set.id)}">${icon('list')}${esc(set.name)} · ${idx + 1} of ${set.items.length}</a>`
+            ${set ? `<a class="eyebrow" href="#/set/${enc(set.id)}">${icon('list')}${esc(set.name)}${PARTS[set.items[idx].part] ? ` · ${PARTS[set.items[idx].part]}` : ''} · ${idx + 1} of ${set.items.length}</a>`
               : tagsOf(s).length ? `<span class="eyebrow">${esc(tagsOf(s).join(' · '))}</span>` : ''}
             <h1>${esc(s.title)}</h1>
             ${byline(s) ? `<p class="hero-artist">${bylineLinks(s)}</p>` : ''}
@@ -1503,6 +1503,34 @@
     };
   }
 
+  /* A setlist can be split into Worship and Praise. Each item then carries its part, so the split syncs and shares with the songs. */
+  const PARTS = { worship: 'Worship', praise: 'Praise' };
+  const otherPart = (p) => (p === 'praise' ? 'worship' : 'praise');
+  const isSplit = (set) => set.items.some((i) => PARTS[i.part]);
+  const cleanItem = (i) => ({ songId: i.songId, key: String(i.key || ''), ...(PARTS[i.part] ? { part: i.part } : {}) });
+  /** The part a song's own tags suggest, or '' when they say nothing (or both). */
+  function tagPart(song) {
+    const tags = song ? tagsOf(song).map((x) => x.toLowerCase()) : [];
+    const w = tags.includes('worship'), p = tags.includes('praise');
+    return w === p ? '' : w ? 'worship' : 'praise';
+  }
+  /** Keep each part's songs together, in the given order. A song with no part joins the one before it. */
+  function groupParts(set, first) {
+    let last = first;
+    for (const i of set.items) { if (!PARTS[i.part]) i.part = last; last = i.part; }
+    set.items = [...set.items.filter((i) => i.part === first), ...set.items.filter((i) => i.part !== first)];
+  }
+  const firstPart = (set) => (set.items.find((i) => PARTS[i.part]) || {}).part || 'worship';
+  function addToSet(set, ids, part) {
+    const split = part || isSplit(set), first = firstPart(set);
+    for (const id of ids) {
+      const it = { songId: id, key: '' };
+      if (split) it.part = part || tagPart(byId(id)) || (set.items[set.items.length - 1] || {}).part || first;
+      set.items.push(it);
+    }
+    if (split) groupParts(set, first);
+  }
+
   function newSet(withSong) {
     const date = nextSunday();
     const set = { id: uid(), name: 'Sunday Service', date, notes: '', items: withSong ? [{ songId: withSong.id, key: '' }] : [], updated: Date.now() };
@@ -1526,7 +1554,7 @@
           return `<a class="set-card" href="#/set/${enc(s.id)}" style="--h:${hueOf(s.id)}">
             <span class="date-pill"><small>${esc(d.wd)}</small><b>${esc(d.day)}</b></span>
             <span class="sb"><h3>${esc(s.name)}</h3><p>${esc(d.long)} · ${items.length} song${items.length === 1 ? '' : 's'}</p>
-              ${items.length ? `<ol>${items.slice(0, 4).map((x) => `<li><b>${esc(prettyKey(x.it.key || x.song.key))}</b>${esc(x.song.title)}</li>`).join('')}${items.length > 4 ? `<li>+ ${items.length - 4} more</li>` : ''}</ol>` : ''}
+              ${items.length ? `<ol>${items.slice(0, 4).map((x, n) => `${PARTS[x.it.part] && x.it.part !== (items[n - 1] || { it: {} }).it.part ? `<li class="pt">${PARTS[x.it.part]}</li>` : ''}<li><b>${esc(prettyKey(x.it.key || x.song.key))}</b>${esc(x.song.title)}</li>`).join('')}${items.length > 4 ? `<li>+ ${items.length - 4} more</li>` : ''}</ol>` : ''}
             </span></a>`;
         }).join('')}</div>`
           : emptyState('list', 'Plan your next service', 'Group songs into a setlist, choose the key for each one, then flip through them on stage.', `<button class="btn primary" id="newSet2">${icon('plus')}New setlist</button>`)}
@@ -1555,6 +1583,7 @@
           <div class="set-meta">
             <label class="pill-input">${icon('calendar')}<input type="date" id="setDate" value="${esc(set.date || '')}"></label>
             <span class="count" id="setCount"></span>
+            <span class="split-btns" id="splitBtns"></span>
           </div>
           <div class="field"><textarea id="setNotes" rows="2" placeholder="Notes for the team — who's leading, special moments…">${esc(set.notes || '')}</textarea></div>
         </div>
@@ -1574,12 +1603,30 @@
       saveSets(); toast('Setlist deleted. You can bring it back in Settings → Recently deleted.'); go('#/sets');
     });
     $('#addSongs').addEventListener('click', () => openPicker(set, drawItems));
+    let split = isSplit(set), first = firstPart(set); // remembered here so the headings stay while a part is empty
+    $('#splitBtns').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-split]');
+      if (!b) return;
+      if (b.dataset.split === 'on') {
+        split = true;
+        for (const i of set.items) { const p = tagPart(byId(i.songId)); if (p) i.part = p; }
+        first = set.items.length && PARTS[set.items[0].part] ? set.items[0].part : 'worship';
+      } else if (b.dataset.split === 'swap') first = otherPart(first);
+      else { split = false; for (const i of set.items) delete i.part; }
+      if (split) groupParts(set, first);
+      save(); drawItems();
+    });
 
     function drawItems() {
-      const n = set.items.length;
+      if (split) groupParts(set, first);
+      const n = set.items.length, inPart = (p) => set.items.filter((i) => i.part === p).length;
+      $('#addSongs').hidden = split;
+      $('#splitBtns').innerHTML = split
+        ? `${inPart('worship') && inPart('praise') ? `<button class="btn ghost" data-split="swap">${PARTS[otherPart(first)]} first</button>` : ''}<button class="btn ghost" data-split="off">Remove split</button>`
+        : `<button class="btn soft" data-split="on">Split Worship / Praise</button>`;
       $('#setCount').textContent = `${n} song${n === 1 ? '' : 's'}`;
       $('#startSet').toggleAttribute('disabled', !n);
-      $('#items').innerHTML = set.items.map((it, i) => {
+      const rows = set.items.map((it, i) => {
         const s = byId(it.songId);
         if (!s) {
           return `<div class="set-item" style="--h:0"><span class="num">${i + 1}</span><span class="si-body"><b>Missing song</b><small>It was deleted from the library</small></span>
@@ -1593,17 +1640,36 @@
           ${k ? `<select class="si-key" data-key="${i}" aria-label="Key for this service">${opts.map((x) =>
             `<option value="${x === s.key ? '' : esc(x)}"${(it.key || s.key) === x ? ' selected' : ''}>${esc(prettyKey(x))}</option>`).join('')}</select>` : ''}
           <div class="si-btns">
-            <button data-mv="${i}" data-d="-1" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
-            <button data-mv="${i}" data-d="1" title="Move down" ${i === n - 1 ? 'disabled' : ''}>${icon('down')}</button>
+            ${split ? `<button class="to-part" data-to="${i}" title="Move to ${PARTS[otherPart(it.part)]}">${it.part === first ? '↓' : '↑'} ${PARTS[otherPart(it.part)]}</button>` : ''}
+            <button data-mv="${i}" data-d="-1" title="Move up" ${i === 0 && (!split || it.part === first) ? 'disabled' : ''}>${icon('up')}</button>
+            <button data-mv="${i}" data-d="1" title="Move down" ${i === n - 1 && (!split || it.part !== first) ? 'disabled' : ''}>${icon('down')}</button>
             <button data-rm="${i}" title="Remove from setlist">${icon('x')}</button>
           </div></div>`;
-      }).join('') || `<div class="empty" style="padding:28px 20px"><p style="margin:0">No songs yet. Add a few below.</p></div>`;
+      });
+      $('#items').innerHTML = split
+        ? [first, otherPart(first)].map((p) => {
+          const c = inPart(p);
+          return `<div class="part-h ${p}"><h2>${PARTS[p]}</h2><small>${c} song${c === 1 ? '' : 's'}</small><button class="btn ghost" data-add="${p}">${icon('plus')}Add songs</button></div>
+            ${rows.filter((_, i) => set.items[i].part === p).join('') || `<div class="part-empty">No ${p} songs yet</div>`}`;
+        }).join('')
+        : rows.join('') || `<div class="empty" style="padding:28px 20px"><p style="margin:0">No songs yet. Add a few below.</p></div>`;
     }
     $('#items').addEventListener('click', (e) => {
-      const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]');
-      if (mv) {
+      const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]'), to = e.target.closest('[data-to]'), add = e.target.closest('[data-add]');
+      if (add) openPicker(set, drawItems, add.dataset.add);
+      else if (to) {
+        // up into the first part = its last song; down into the second = its first song
+        const it = set.items[+to.dataset.to];
+        it.part = otherPart(it.part);
+        set.items = set.items.filter((x) => x !== it);
+        const at = set.items.filter((x) => x.part === first).length;
+        set.items.splice(at, 0, it);
+        save(); drawItems();
+      } else if (mv) {
         const i = +mv.dataset.mv, j = i + +mv.dataset.d;
-        [set.items[i], set.items[j]] = [set.items[j], set.items[i]];
+        // at the edge of a part, the arrow carries the song over into the other one
+        if (split && (set.items[j] || {}).part !== set.items[i].part) set.items[i].part = otherPart(set.items[i].part);
+        else [set.items[i], set.items[j]] = [set.items[j], set.items[i]];
         save(); drawItems();
       } else if (rm) {
         set.items.splice(+rm.dataset.rm, 1);
@@ -1619,12 +1685,12 @@
     drawItems();
   }
 
-  function openPicker(set, done) {
+  function openPicker(set, done, part) {
     const chosen = new Set();
     const inSet = new Set(set.items.map((x) => x.songId));
     const d = modal(`
       <h2>Add songs</h2>
-      <p>Pick songs for “${esc(set.name)}”.</p>
+      <p>Pick ${part ? `${part} ` : ''}songs for “${esc(set.name)}”.</p>
       <div class="searchbar sm">${icon('search')}<input type="search" id="pq" placeholder="Search songs…" autocomplete="off"></div>
       <div class="pick-list" id="pl"></div>
       <div class="row"><form method="dialog"><button class="btn ghost" autofocus>Cancel</button></form><button class="btn primary" id="pAdd" disabled>Add</button></div>`); // autofocus on Cancel keeps the phone keyboard closed until the search box is tapped
@@ -1644,7 +1710,7 @@
       b.textContent = chosen.size ? `Add ${chosen.size} song${chosen.size > 1 ? 's' : ''}` : 'Add';
     });
     $('#pAdd', d).addEventListener('click', () => {
-      for (const id of chosen) set.items.push({ songId: id, key: '' });
+      addToSet(set, chosen, part);
       set.updated = Date.now(); saveSets();
       toast(`Added ${chosen.size} song${chosen.size > 1 ? 's' : ''}`);
       d.close(); done();
@@ -1671,7 +1737,7 @@
         return;
       }
       const set = setById(b.dataset.set);
-      set.items.push({ songId: s.id, key: '' });
+      addToSet(set, [s.id]);
       set.updated = Date.now(); saveSets();
       d.close(); toast(`Added to “${set.name}”`);
     });
@@ -2252,7 +2318,7 @@ Jesus is the answer</pre>
     id: s.id, title: s.title, artist: s.artist || '', key: s.key || '', tempo: s.tempo || '', time: s.time || '',
     info: s.info || '', tags: s.tags || [], chart: s.chart || '', updated: s.updated || 0, playKey: s.playKey || '', video: s.video || '', featuring: s.featuring || '',
   });
-  const cleanSet = (s) => ({ id: s.id, name: s.name, date: s.date || '', notes: s.notes || '', items: s.items.map((i) => ({ songId: i.songId, key: i.key || '' })), updated: s.updated || 0 });
+  const cleanSet = (s) => ({ id: s.id, name: s.name, date: s.date || '', notes: s.notes || '', items: s.items.map(cleanItem), updated: s.updated || 0 });
   const cleanArtist = (a) => ({ id: a.id, name: a.name, photo: a.photo || '', src: a.src || '', updated: a.updated || 0 });
   const pack = (list, sets = []) => ({
     app: APP_ID, version: 3, exported: new Date().toISOString(), songs: list.map(cleanSong), setlists: sets.map(cleanSet),
@@ -2380,7 +2446,7 @@ Jesus is the answer</pre>
       .filter((s) => s && typeof s.name === 'string' && Array.isArray(s.items))
       .map((s) => ({
         id: typeof s.id === 'string' && s.id ? s.id : uid(), name: s.name.slice(0, 200), date: String(s.date || ''), notes: String(s.notes || ''),
-        items: s.items.filter((i) => i && typeof i.songId === 'string').map((i) => ({ songId: i.songId, key: String(i.key || '') })),
+        items: s.items.filter((i) => i && typeof i.songId === 'string').map(cleanItem),
         updated: Number(s.updated) || 0,
       }));
     const outArtists = (Array.isArray(obj?.artists) ? obj.artists : [])
@@ -2538,7 +2604,7 @@ Jesus is the answer</pre>
   });
   const setToRow = (st) => ({
     team_id: team.id, id: st.id, name: (st.name || '').slice(0, 200), date: (st.date || '').slice(0, 10), notes: st.notes || '',
-    items: (st.items || []).map((i) => ({ songId: i.songId, key: i.key || '' })), updated: st.updated || 0, deleted: false,
+    items: (st.items || []).map(cleanItem), updated: st.updated || 0, deleted: false,
   });
   const rowToSet = (r) => ({ id: r.id, name: r.name, date: r.date, notes: r.notes, items: Array.isArray(r.items) ? r.items : [], updated: Number(r.updated) || 0 });
 
