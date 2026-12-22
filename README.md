@@ -41,7 +41,7 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - My key (Settings): pick a key, e.g. F, and every song shows in it for you only, so tapping a chord shows it in F. Any song can have its own key.
 - Tap any chord to see its letter name and notes on a keyboard, in the key being played.
 - Three keys per song: the original, the key the band plays it in (set on the song, or per setlist), and your own transposition (just for you, on your device). Tap the key card to flip to the original; tap again to flip back.
-- Song bar order: Full screen, text size, Transpose, Keys / Bass / Lyrics, then 1 2 3 / do re mi / C D E. Your default view is set in Settings.
+- Song bar order: Full screen, text size, Transpose, Keys / Bass / Lyrics, then 1 2 3 / do re mi / C D E. On a phone everything except Full screen is behind **View**, which is also in the full screen bar (with Columns). Your default view is set in Settings.
 - YouTube link on each song (a Listen button plays it in the app; with no link it searches YouTube for the song).
 - Handwritten chord numbers: if the printed words have chord numbers written above them in pen, the scan finds each number (a small handwriting-recognition model in digit-model.js reads them on your device), places it over the word it was written above, and puts a loose "Intro" note into an Intro block. iPhone HEIC photos work on computers too. Always check the result against the page: where a number crosses a printed word, that word can be misread.
 - Scan your paper folder: Settings → Library → Scan pages. Choose many photos at once; each is read, then you check the titles, artist, key and words (pages without a title join the song above) and add them all in one tap, tagged Needs chords.
@@ -57,6 +57,8 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - Lost the team code? Settings → Team → Find our team (admin password) lists every team with its code.
 - Delete a song from its page, or tap Select in the library to delete several at once (with Undo).
 - Keys, Bass (bass note only) or Lyrics-only view.
+- Song page: star, **More** (add to setlist, share, print, delete or take out of the setlist) and Edit. In a setlist, full screen has Previous and Next buttons.
+- The editor asks for title, artist, key and lyrics; the rest is under **More details**.
 - Typing in the song editor is kept as a draft on the device until you tap Save.
 - Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
 - Full screen with a play button for auto-scroll (speed set in Settings, adjustable while scrolling), and a metronome with a click or a flash only.

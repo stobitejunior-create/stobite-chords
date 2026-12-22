@@ -9,6 +9,7 @@
   const ICONS = {
     music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
     list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    more: '<path stroke-width="3.4" d="M5 12h.01M12 12h.01M19 12h.01"/>',
     listMinus: '<path d="M11 12H3M16 6H3M16 18H3M21 12h-6"/>',
     listPlus: '<path d="M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6"/>',
     star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
@@ -56,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 70; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 71; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -806,6 +807,7 @@
       return;
     }
     state.leaveEditor?.();
+    $$('dialog.view-sheet, dialog.more-menu').forEach((d) => d.close());
     state.route = r;
     stopScroll(true);
     toggleMetro(false);
@@ -1069,11 +1071,7 @@
         <a class="btn ghost" href="${set ? '#/set/' + enc(set.id) : '#/'}">${icon('chevL')}<span>${set ? 'Setlist' : 'Songs'}</span></a>
         <div class="tb-actions">
           <button class="btn ghost icon-only${fav ? ' on' : ''}" data-act="fav" title="${fav ? 'Remove from favorites' : 'Add to favorites'}">${icon('star', fav ? 'fill star' : '')}</button>
-          <button class="btn ghost icon-only" data-act="add-to-set" title="Add to setlist">${icon('listPlus')}</button>
-          <button class="btn ghost icon-only" data-act="share-song" title="Share song">${icon('share')}</button>
-          <button class="btn ghost icon-only hide-sm" data-act="print" title="Print">${icon('printer')}</button>
-          ${set ? `<button class="btn ghost icon-only" data-act="unset-song" title="Take out of this setlist">${icon('listMinus')}</button>`
-            : `<button class="btn ghost icon-only danger" data-act="delete-song" title="Delete song">${icon('trash')}</button>`}
+          <button class="btn ghost icon-only" data-act="more" title="More" aria-haspopup="dialog">${icon('more')}</button>
           <a class="btn soft" href="#/e/${enc(s.id)}">${icon('edit')}<span class="hide-sm">Edit</span></a>
         </div>
       </header>
@@ -1082,7 +1080,7 @@
           ${prefs.pictures !== 'key' && s.artist ? avHTML(s, 'hero-av') : ''}
           <div>
             ${set ? `<a class="eyebrow" href="#/set/${enc(set.id)}">${icon('list')}${esc(set.name)}${PARTS[set.items[idx].part] ? ` · ${PARTS[set.items[idx].part]}` : ''} · ${idx + 1} of ${set.items.length}</a>`
-              : tagsOf(s).length ? `<span class="eyebrow">${esc(tagsOf(s).join(' · '))}</span>` : ''}
+              : tagsOf(s).length ? `<span class="eyebrow tags-eb">${esc(tagsOf(s).join(' · '))}</span>` : ''}
             <h1>${esc(s.title)}</h1>
             ${byline(s) ? `<p class="hero-artist">${bylineLinks(s)}</p>` : ''}
           </div>
@@ -1095,7 +1093,7 @@
             <button class="stat stat-btn" data-act="listen" title="${s.video ? 'Play the YouTube video' : 'Search YouTube for this song'}"><span>Listen</span><b class="listen-b">${icon('play', 'fill')}<small>${s.video ? 'YouTube' : 'Find'}</small></b></button>
           </div>
         </section>
-        ${s.info ? `<div class="info-card">${icon('info')}<div>${esc(s.info)}</div></div>` : ''}
+        ${s.info ? `<div class="info-card" data-act="info">${icon('info')}<div>${esc(s.info)}</div></div>` : ''}
         <div class="controls" id="controls"></div>
         <div class="used" id="used"></div>
         <article class="chart-card" id="chartCard">
@@ -1119,24 +1117,12 @@
     if (!s) return;
     const band = songKeyInContext(s), bk = keyInfo(band), mine = myKey(s);
     const lyrics = state.part === 'lyrics';
-    const keyOpts = bk ? KEY_BY_SEMI.map((x) => {
-      const kk = x + (bk.minor ? 'm' : '');
-      const tags = [kk === band ? 'band' : '', kk === s.key && kk !== band ? 'original' : ''].filter(Boolean).join(', ');
-      return `<option value="${esc(kk)}"${kk === mine ? ' selected' : ''}>${esc(prettyKey(kk))}${tags ? ` (${tags})` : ''}</option>`;
-    }).join('') : '';
-    // Order chosen by the band: full screen, text size, transpose, keys/bass/lyrics, chord names.
+    const v = viewBits(s);
+    // Order chosen by the band: full screen, text size, transpose, keys/bass/lyrics, chord names. On a phone all but full screen sit behind View.
     $('#controls').innerHTML = `
-      <button class="tool" data-act="stage" title="Full screen (F)">${icon('stage')}<span class="hide-sm">Full screen</span></button>
-      <div class="seg" role="group" aria-label="Text size"><button data-size="-2" aria-label="Smaller text">A−</button><button data-size="2" aria-label="Bigger text">A+</button></div>
-      ${bk ? `<label class="tp-wrap${mine !== band ? ' moved' : ''}" title="Transpose for me (only on this device)">${icon('transpose')}<select class="pill-select tp" id="tp" aria-label="Transpose for me">${keyOpts}</select></label>` : ''}
-      <div class="seg part" role="group" aria-label="Show chords for">
-        ${[['keys', 'piano', 'Keys'], ['bass', 'guitar', 'Bass'], ['lyrics', 'mic', 'Lyrics']].map(([v, ic, l]) =>
-          `<button data-part="${v}" aria-pressed="${state.part === v}">${icon(ic)}${l}</button>`).join('')}
-      </div>
-      ${lyrics ? '' : `<div class="seg" role="group" aria-label="Chord names">
-        ${[['numbers', '1 2 3'], ['solfa', 'do re mi'], ['letters', 'C D E']].map(([v, l]) =>
-          `<button data-mode="${v}" aria-pressed="${prefs.mode === v}">${l}</button>`).join('')}
-      </div>`}`;
+      <button class="tool" data-act="stage" title="Full screen (F)">${icon('stage')}<span>Full screen</span></button>
+      <button class="tool view-btn" data-act="view" aria-haspopup="dialog">${icon('sliders')}<span>View</span><small>${esc(viewSummary(s))}</small></button>
+      <div class="wide-tools">${v.size}${v.key}${v.part}${v.names}</div>`;
     const mk = $('#mineKey');
     if (mk) mk.textContent = mine !== band ? `You: ${prettyKey(mine)}` : '';
     document.body.classList.toggle('bass', state.part === 'bass');
@@ -1148,14 +1134,78 @@
     $('#chart').innerHTML = (prefs.mode === 'letters' && !keyInfo(o.viewKey || o.songKey) ? '<p class="sub key-note">This song has no key yet, so letters can’t be shown. Tap Edit and pick the key.</p>' : '')
       + (renderChart(s.chart, o) || '<p class="sub">This song has no lyrics yet. Tap Edit to add them.</p>');
     layoutStage();
-    $('#tp')?.addEventListener('change', (e) => {
-      const v = e.target.value;
-      prefs.songKeys = prefs.songKeys || {};
-      if (v === defaultKeyFor(s)) delete prefs.songKeys[s.id]; // same as usual: just follow it
-      else prefs.songKeys[s.id] = v;
-      savePrefs();
-      drawSong();
-      toast(v === band ? 'Back to the band’s key' : `Showing ${prettyKey(v)} for you`);
+    $('#controls .tp')?.addEventListener('change', (e) => pickMyKey(s, e.target.value));
+  }
+
+  /** The view choices for a song, used by the song bar (big screens) and the View sheet (phones, full screen). */
+  function viewBits(s) {
+    const band = songKeyInContext(s), bk = keyInfo(band), mine = myKey(s);
+    const keyOpts = bk ? KEY_BY_SEMI.map((x) => {
+      const kk = x + (bk.minor ? 'm' : '');
+      const tags = [kk === band ? 'band' : '', kk === s.key && kk !== band ? 'original' : ''].filter(Boolean).join(', ');
+      return `<option value="${esc(kk)}"${kk === mine ? ' selected' : ''}>${esc(prettyKey(kk))}${tags ? ` (${tags})` : ''}</option>`;
+    }).join('') : '';
+    return {
+      size: '<div class="seg" role="group" aria-label="Text size"><button data-size="-2" aria-label="Smaller text">A−</button><button data-size="2" aria-label="Bigger text">A+</button></div>',
+      key: bk ? `<label class="tp-wrap${mine !== band ? ' moved' : ''}" title="Transpose for me (only on this device)">${icon('transpose')}<select class="pill-select tp" aria-label="Transpose for me">${keyOpts}</select></label>` : '',
+      part: `<div class="seg part" role="group" aria-label="Show chords for">
+        ${[['keys', 'piano', 'Keys'], ['bass', 'guitar', 'Bass'], ['lyrics', 'mic', 'Lyrics']].map(([v, ic, l]) =>
+          `<button data-part="${v}" aria-pressed="${state.part === v}">${icon(ic)}${l}</button>`).join('')}
+      </div>`,
+      names: state.part === 'lyrics' ? '' : `<div class="seg" role="group" aria-label="Chord names">
+        ${[['numbers', '1 2 3'], ['solfa', 'do re mi'], ['letters', 'C D E']].map(([v, l]) =>
+          `<button data-mode="${v}" aria-pressed="${prefs.mode === v}">${l}</button>`).join('')}
+      </div>`,
+    };
+  }
+  /** What the View button says is showing now, e.g. "Bass · 1 2 3 · G". */
+  function viewSummary(s) {
+    const part = { keys: 'Keys', bass: 'Bass', lyrics: 'Lyrics' }[state.part] || 'Keys';
+    if (state.part === 'lyrics') return part;
+    return [part, { numbers: '1 2 3', solfa: 'do re mi', letters: 'C D E' }[prefs.mode], prettyKey(myKey(s))].filter(Boolean).join(' · ');
+  }
+  function pickMyKey(s, v) {
+    prefs.songKeys = prefs.songKeys || {};
+    if (v === defaultKeyFor(s)) delete prefs.songKeys[s.id]; // same as usual: just follow it
+    else prefs.songKeys[s.id] = v;
+    savePrefs();
+    drawSong();
+    toast(v === songKeyInContext(s) ? 'Back to the band’s key' : `Showing ${prettyKey(v)} for you`);
+  }
+  /** Everything about how the song looks, in one place. The song stays visible and changes behind it. */
+  function openView() {
+    const s = state.song;
+    const d = modal('<div class="vs"></div>', 'sheet view-sheet');
+    const draw = () => {
+      const v = viewBits(s), inStage = document.body.classList.contains('stage');
+      const row = (label, html) => (html ? `<div class="vs-row"><span>${label}</span>${html}</div>` : '');
+      $('.vs', d).innerHTML = `<div class="vs-h"><h2>View</h2><form method="dialog"><button class="btn primary">Done</button></form></div>
+        ${row('Show', v.part)}${row('Chords', v.names)}${row('My key', v.key)}${row('Text size', v.size)}
+        ${inStage ? row('Columns', `<div class="seg" role="group" aria-label="Columns">${['auto', '1', '2', ...(innerWidth < 600 ? [] : ['3'])].map((c) =>
+          `<button data-cols-set="${c}" aria-pressed="${String(prefs.stageCols || 'auto') === c}">${COL_NAMES[c]}</button>`).join('')}</div>`) : ''}`;
+    };
+    d.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-part],[data-mode],[data-size],[data-cols-set]');
+      if (!b) return;
+      if (b.dataset.colsSet) setCols(b.dataset.colsSet); else onAct(e);
+      if (!b.dataset.size) draw();
+    });
+    d.addEventListener('change', (e) => { if (e.target.matches('.tp')) { pickMyKey(s, e.target.value); draw(); } });
+    draw();
+  }
+  /** The song's other actions, out of the way until needed. */
+  function openMore() {
+    const item = (act, ic, label, cls = '') => `<button class="btn ghost ${cls}" data-act="${act}">${icon(ic)}${label}</button>`;
+    const d = modal(`<div class="stack">
+      ${item('add-to-set', 'listPlus', state.set ? 'Add to another setlist' : 'Add to a setlist')}
+      ${item('share-song', 'share', 'Share song')}
+      ${item('print', 'printer', 'Print')}
+      ${state.set ? item('unset-song', 'listMinus', 'Take out of this setlist') : item('delete-song', 'trash', 'Delete song', 'danger')}
+      </div><form method="dialog"><button class="btn soft">Cancel</button></form>`, 'sheet more-menu');
+    d.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-act]')) return;
+      d.close();
+      setTimeout(() => onAct(e), 30); // let the menu go first, so it isn't in a print
     });
   }
 
@@ -1277,6 +1327,7 @@
   const COL_NAMES = { auto: 'Auto', 1: '1', 2: '2', 3: '3' };
   const applyCols = () => { document.body.dataset.cols = prefs.stageCols || 'auto'; };
   applyCols();
+  function setCols(c) { prefs.stageCols = c; savePrefs(); applyCols(); layoutStage(); renderDock(); }
   /** How many columns full screen uses right now (Auto: 2 on a landscape iPad or laptop, 3 on very wide screens). */
   function stageCols() {
     const c = prefs.stageCols || 'auto';
@@ -1344,10 +1395,13 @@
     if (inSong && document.body.classList.contains('stage')) {
       const set = state.set, i = state.setIdx;
       g.push(`<div class="dg stage-dock">
+        ${set ? `<button class="db" data-d="prev" title="Previous song" aria-label="Previous song"${i > 0 ? '' : ' disabled'}>${icon('chevL')}</button>` : ''}
         <span class="dt title">${esc(state.song.title)}${set ? ` <small>${i + 1} / ${set.items.length}</small>` : ''}</span>
+        ${set ? `<button class="db" data-d="next" title="Next song" aria-label="Next song"${i < set.items.length - 1 ? '' : ' disabled'}>${icon('chevR')}</button>` : ''}
         <button class="db go" data-d="stage-scroll" title="${scroller.on ? 'Pause auto-scroll' : 'Start auto-scroll'}">${icon(scroller.on ? 'pause' : 'play', 'fill')}</button>
         <span class="size-pair"><button class="db" data-d="size-" title="Smaller text">A−</button><button class="db" data-d="size+" title="Bigger text">A+</button></span>
         <button class="db cols-b" data-d="cols" title="Columns: tap to change (Auto splits the song on big screens)">${icon('cols')}<small>${COL_NAMES[prefs.stageCols] || 'Auto'}</small></button>
+        <button class="db view-b" data-d="view" title="Keys, bass, lyrics, chord names, key, text size and columns">${icon('sliders')}<small>View</small></button>
         <button class="db" data-d="stage-off" title="Leave full screen">${icon('x')}</button></div>`);
     }
     if (inSong && state.scrollMode) {
@@ -1381,11 +1435,11 @@
       case 'stage-off': exitStage(); break;
       case 'cols': { // Auto -> 1 -> 2 -> 3 -> Auto
         const order = ['auto', '1', '2', '3'];
-        prefs.stageCols = order[(order.indexOf(prefs.stageCols || 'auto') + 1) % order.length];
-        savePrefs(); applyCols(); layoutStage(); renderDock();
+        setCols(order[(order.indexOf(prefs.stageCols || 'auto') + 1) % order.length]);
         toast(prefs.stageCols === 'auto' ? 'Columns: automatic (split on big screens)' : `${prefs.stageCols} column${prefs.stageCols === '1' ? '' : 's'}`);
         break;
       }
+      case 'view': openView(); break;
       case 'size-': case 'size+': changeSize(b.dataset.d === 'size+' ? 2 : -2); break;
       case 'scroll-toggle': playScroll(!scroller.on); break;
       case 'stage-scroll': if (!state.scrollMode) startScroll(); else playScroll(!scroller.on); renderDock(); break;
@@ -1428,7 +1482,8 @@
   });
 
   /* ================= global click actions ================= */
-  main.addEventListener('click', (e) => {
+  main.addEventListener('click', onAct);
+  function onAct(e) {
     const ch = e.target.closest('.ch');
     if (ch && state.route && (state.route.name === 'song' || state.route.name === 'edit')) {
       if (state.route.name === 'song') openChord(ch.dataset.ch, state.song.key, viewOpts(state.song).viewKey);
@@ -1491,8 +1546,11 @@
       case 'metro': toggleMetro(); break;
       case 'stage': enterStage(); break;
       case 'new-set': newSet(); break;
+      case 'view': openView(); break;
+      case 'more': openMore(); break;
+      case 'info': b.classList.toggle('open'); break;
     }
-  });
+  }
 
   function toggleFav(s) {
     if (!s) return;
@@ -1848,12 +1906,16 @@
               <span class="apick"><select name="artistSel" aria-label="Artist"></select></span>
               <input type="hidden" name="artist" value="${esc(s.artist)}">
               <div id="portraitBox"></div></div>
+            <label class="field">Original key<select name="key"><option value=""${s.key ? '' : ' selected'}>Not set</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.key ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
+            <label class="field">We play it in<select name="playKey"><option value="">Same key</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.playKey ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
+          </div>
+          <details class="more-d" id="moreD">
+          <summary><b>More details</b><small id="moreSum"></small>${icon('down')}</summary>
+          <div class="fields">
             <div class="field full">Featuring (optional)
               <div class="feat-chips" id="featChips"></div>
               <span class="apick"><select name="featSel" aria-label="Add a featured artist"></select></span>
               <input type="hidden" name="featuring" value="${esc(s.featuring || '')}"></div>
-            <label class="field">Original key<select name="key"><option value=""${s.key ? '' : ' selected'}>Not set</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.key ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
-            <label class="field">We play it in<select name="playKey"><option value="">Same as original</option>${keys.map((k) => `<option value="${esc(k)}"${k === s.playKey ? ' selected' : ''}>${esc(prettyKey(k))}</option>`).join('')}</select></label>
             <div class="field">Tempo (bpm)<div class="with-btn"><input name="tempo" type="number" inputmode="numeric" min="20" max="300" value="${esc(s.tempo)}" placeholder="72" aria-label="Tempo"><button type="button" class="btn soft" id="tap" title="Tap along to the beat">${icon('hand')}Tap</button></div></div>
             <label class="field time">Time<select name="time">${times.map((t) => `<option${t === s.time ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
             <div class="field full">Tags<input name="tags" value="${esc((s.tags || []).join(', '))}" placeholder="Worship, Communion…" autocomplete="off">
@@ -1861,10 +1923,11 @@
  <div class="field full">YouTube link<div class="with-btn"><input name="video" inputmode="url" autocapitalize="off" value="${esc(s.video || '')}" placeholder="Paste a YouTube link (optional)"><button type="button" class="btn soft" id="ytFind" title="Search YouTube, then copy the link back here">${icon('search')}Find</button></div></div>
             <label class="field full">Info<textarea name="info" rows="2" placeholder="Feel, arrangement, capo, who leads it…">${esc(s.info)}</textarea></label>
           </div>
+          </details>
         </form>
         <div class="split${prefs.edPreview === false ? ' no-pv' : ''}" id="edSplit">
           <div class="card pane">
-            <div class="pane-h"><h2>Lyrics &amp; chords</h2><span class="pane-acts"><button type="button" class="link" id="pvToggle">${prefs.edPreview === false ? 'Show preview' : 'Hide preview'}</button><button type="button" class="link" id="helpBtn">How to write chords</button></span></div>
+            <div class="pane-h"><h2>Lyrics &amp; chords</h2><span class="pane-acts"><button type="button" class="link" id="pvToggle">${prefs.edPreview === false ? 'Show preview' : 'Hide preview'}</button><button type="button" class="link" id="helpBtn"><span class="hide-sm">How to write chords</span><span class="only-sm">Help</span></button></span></div>
             <div class="get-lyrics">
               <button type="button" class="btn soft" id="findBtn">${icon('globe')}Find lyrics online</button>
             </div>
@@ -1956,6 +2019,14 @@ Jesus is the answer</pre>
     f.tags.addEventListener('input', drawTags);
     drawTags();
 
+    // More details stays shut until wanted; the line says what's filled in
+    const drawMore = () => {
+      const n = f.featuring.value.split('|').filter((x) => x.trim()).length;
+      $('#moreSum').textContent = [n ? `ft. ${n}` : '', f.tempo.value ? `${f.tempo.value} bpm` : '', existing || f.tempo.value ? f.time.value : '', ...parseTags(),
+        f.video.value.trim() ? 'YouTube' : '', f.info.value.trim() ? 'Info' : ''].filter(Boolean).join(' · ') || 'Tempo, time, tags, featuring, YouTube, info';
+    };
+    $('#moreD').addEventListener('toggle', drawMore);
+
     // tap tempo
     let taps = [];
     $('#tap').addEventListener('click', (e) => {
@@ -2024,6 +2095,7 @@ Jesus is the answer</pre>
       draw();
     });
     wireEditorExtras(f, ta, draw);
+    drawMore();
     $('#helpBtn').addEventListener('click', () => { const h = $('#help'); h.open = true; h.scrollIntoView({ behavior: 'smooth' }); });
 
     const collect = () => ({
@@ -2056,7 +2128,7 @@ Jesus is the answer</pre>
     $('#save').addEventListener('click', () => {
       const title = f.title.value.trim();
       if (!title) { f.title.focus(); toast('Give the song a title'); return; }
-      if (f.video.value.trim() && !ytParse(f.video.value)) { f.video.focus(); toast('That doesn’t look like a YouTube link'); return; }
+      if (f.video.value.trim() && !ytParse(f.video.value)) { $('#moreD').open = true; f.video.focus(); toast('That doesn’t look like a YouTube link'); return; }
       const key = f.key.value;
       // letter chords are turned into numbers from the key, so they need one
       if (!key && convertLetters(ta.value, 'C').changed) { f.key.focus(); toast('Pick the key first: letter chords like G or Em are turned into numbers from it'); return; }
