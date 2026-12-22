@@ -9,6 +9,7 @@
   const ICONS = {
     music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
     list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    listMinus: '<path d="M11 12H3M16 6H3M16 18H3M21 12h-6"/>',
     listPlus: '<path d="M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6"/>',
     star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
     sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
@@ -55,7 +56,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 69; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 70; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -568,17 +569,19 @@
     }
     if (!segs.some((s) => s.chord !== null)) return `<div class="plain">${esc(line)}${jump}</div>`;
     const hasText = segs.some((s) => s.text.trim());
-    let html = `<div class="ln${hasText ? '' : ' only'}">`;
+    // Pieces of one word ("a" + chord + "bove") are held together, so a long line never breaks inside a word.
+    const words = [];
     for (const s of segs) {
       // First word sits under the chord; the rest become separate pieces so long lines wrap on phones.
-      const words = s.text.match(/^\S*\s*|\S+\s*/g) || [''];
-      words.forEach((w, k) => {
+      (s.text.match(/^\S*\s*|\S+\s*/g) || ['']).forEach((w, k) => {
         const c = k === 0 && s.chord !== null
           ? `<span class="c">${s.chord.split(/\s+/).map((t) => chordBtn(t, o)).join(' ')}</span>` : '';
-        html += `<span class="sg">${c}<span class="l">${esc(w)}</span></span>`;
+        const last = words[words.length - 1], piece = `<span class="sg">${c}<span class="l">${esc(w)}</span></span>`;
+        if (last && /\S$/.test(last.text) && /^\S/.test(w)) { last.html += piece; last.text = w; last.n++; }
+        else words.push({ html: piece, text: w, n: 1 });
       });
     }
-    return html + jump + '</div>';
+    return `<div class="ln${hasText ? '' : ' only'}">${words.map((w) => (w.n > 1 ? `<span class="wd">${w.html}</span>` : w.html)).join('')}${jump}</div>`;
   }
 
   function renderChart(text, o) {
@@ -802,6 +805,7 @@
       else openJoinTeam(r.code);
       return;
     }
+    state.leaveEditor?.();
     state.route = r;
     stopScroll(true);
     toggleMetro(false);
@@ -891,7 +895,7 @@
       <div class="content">
         ${!team && cloudReady() ? `<a class="warn-bar" href="#/settings">${icon('info')}<span><b>These songs are only on this device.</b> Create or join your team so they're kept safely online.</span></a>` : ''}
         ${!fav && recent.length > 1 ? `<h2 class="h-sm">Jump back in</h2><div class="rail">${recent.map((s) => `
-          <a class="rc" href="#/s/${enc(s.id)}" style="--h:${hueOf(s.title)}"><b>${esc(s.title)}</b><span>Key ${esc(prettyKey(s.key))}</span></a>`).join('')}</div>` : ''}
+          <a class="rc" href="#/s/${enc(s.id)}" style="--h:${hueOf(s.title)}"><b>${esc(s.title)}</b><span>Key ${esc(prettyKey(bandKey(s)))}</span></a>`).join('')}</div>` : ''}
         <div class="searchbar">${icon('search')}<input type="search" id="q" placeholder="Search title, artist or lyrics…" value="${esc(state.query)}" autocomplete="off"></div>
         <div class="filters">
           <div class="chips" id="chips">
@@ -943,7 +947,7 @@
     const sorters = {
       title: (a, b) => a.title.localeCompare(b.title),
       artist: (a, b) => (a.artist || '~').localeCompare(b.artist || '~') || a.title.localeCompare(b.title),
-      key: (a, b) => (!a.key - !b.key) || (a.key || '').localeCompare(b.key || '') || a.title.localeCompare(b.title), // no key: last
+      key: (a, b) => (!bandKey(a) - !bandKey(b)) || bandKey(a).localeCompare(bandKey(b)) || a.title.localeCompare(b.title), // no key: last
       recent: (a, b) => (b.updated || 0) - (a.updated || 0) || a.title.localeCompare(b.title),
     };
     const list = base
@@ -978,7 +982,9 @@
     const list = ids.map(byId).filter(Boolean);
     if (!list.length) return false;
     const what = list.length === 1 ? `“${list[0].title}”` : `${list.length} songs`;
-    if (!confirm(team ? `Delete ${what} for everyone in ${team.name}?` : `Delete ${what} from your library?`)) return false;
+    const inSets = setlists.filter((st) => st.items.some((i) => ids.includes(i.songId))).length;
+    const also = inSets ? `\n\n${list.length === 1 ? 'It' : 'They'} will also come out of ${inSets} setlist${inSets === 1 ? '' : 's'}.` : '';
+    if (!confirm((team ? `Delete ${what} for everyone in ${team.name}?` : `Delete ${what} from your library?`) + also)) return false;
     const snap = { songs: [...songs], setlists: JSON.parse(JSON.stringify(setlists)), favs: [...prefs.favs], recent: [...prefs.recent] };
     const gone = new Set(ids);
     for (const sg of list) trashPut('songs', sg); // kept in full, so it can always be restored
@@ -1011,10 +1017,12 @@
   function viewOpts(s) {
     return { mode: prefs.mode, part: state.part, songKey: s.key, viewKey: myKey(s) };
   }
+  /** The song's usual key for the band, before any setlist changes it. */
+  const bandKey = (s) => s.playKey || s.key || '';
   /** The key the band plays the song in: the setlist's key, else the song's "we play it in", else the original. */
   function songKeyInContext(s) {
     const item = state.set && state.set.items[state.setIdx];
-    return (item && item.key) || s.playKey || s.key;
+    return (item && item.key) || bandKey(s);
   }
   const KEY_BY_SEMI = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   function keyFromSemi(semi, minor) { return KEY_BY_SEMI[((semi % 12) + 12) % 12] + (minor ? 'm' : ''); }
@@ -1064,7 +1072,8 @@
           <button class="btn ghost icon-only" data-act="add-to-set" title="Add to setlist">${icon('listPlus')}</button>
           <button class="btn ghost icon-only" data-act="share-song" title="Share song">${icon('share')}</button>
           <button class="btn ghost icon-only hide-sm" data-act="print" title="Print">${icon('printer')}</button>
-          <button class="btn ghost icon-only danger" data-act="delete-song" title="Delete song">${icon('trash')}</button>
+          ${set ? `<button class="btn ghost icon-only" data-act="unset-song" title="Take out of this setlist">${icon('listMinus')}</button>`
+            : `<button class="btn ghost icon-only danger" data-act="delete-song" title="Delete song">${icon('trash')}</button>`}
           <a class="btn soft" href="#/e/${enc(s.id)}">${icon('edit')}<span class="hide-sm">Edit</span></a>
         </div>
       </header>
@@ -1449,9 +1458,19 @@
       case 'delete-selected':
         if (confirmDelete([...state.selected])) { state.selecting = false; state.selected = new Set(); viewSongs(state.route.fav); }
         break;
-      case 'delete-song': {
-        const back = state.set ? '#/set/' + enc(state.set.id) : '#/';
-        if (confirmDelete([s.id])) go(back);
+      case 'delete-song': if (confirmDelete([s.id])) go('#/'); break;
+      case 'unset-song': {
+        const set = state.set, at = state.setIdx, item = set.items[at];
+        if (!confirm(`Take “${s.title}” out of “${set.name}”?\n\nThe song stays in your library.`)) break;
+        set.items.splice(at, 1);
+        set.updated = Date.now(); saveSets();
+        go('#/set/' + enc(set.id));
+        toast(`Taken out of “${set.name}”`, 'Undo', () => {
+          const now = setById(set.id);
+          if (!now) return;
+          now.items.splice(Math.min(at, now.items.length), 0, item);
+          now.updated = Date.now(); saveSets(); route();
+        });
         break;
       }
       case 'share-lib': openShare(songs, 'your library', setlists); break;
@@ -1557,7 +1576,7 @@
           return `<a class="set-card" href="#/set/${enc(s.id)}" style="--h:${hueOf(s.id)}">
             <span class="date-pill"><small>${esc(d.wd)}</small><b>${esc(d.day)}</b></span>
             <span class="sb"><h3>${esc(s.name)}</h3><p>${esc(d.long)} · ${items.length} song${items.length === 1 ? '' : 's'}</p>
-              ${items.length ? `<ol>${items.slice(0, 4).map((x, n) => `${PARTS[x.it.part] && x.it.part !== (items[n - 1] || { it: {} }).it.part ? `<li class="pt">${PARTS[x.it.part]}</li>` : ''}<li><b>${esc(prettyKey(x.it.key || x.song.key))}</b>${esc(x.song.title)}</li>`).join('')}${items.length > 4 ? `<li>+ ${items.length - 4} more</li>` : ''}</ol>` : ''}
+              ${items.length ? `<ol>${items.slice(0, 4).map((x, n) => `${PARTS[x.it.part] && x.it.part !== (items[n - 1] || { it: {} }).it.part ? `<li class="pt">${PARTS[x.it.part]}</li>` : ''}<li><b>${esc(prettyKey(x.it.key || bandKey(x.song)))}</b>${esc(x.song.title)}</li>`).join('')}${items.length > 4 ? `<li>+ ${items.length - 4} more</li>` : ''}</ol>` : ''}
             </span></a>`;
         }).join('')}</div>`
           : emptyState('list', 'Plan your next service', 'Group songs into a setlist, choose the key for each one, then flip through them on stage.', `<button class="btn primary" id="newSet2">${icon('plus')}New setlist</button>`)}
@@ -1572,7 +1591,7 @@
     const n = set.items.length;
     let part = '';
     const rows = set.items.map((it, i) => {
-      const s = byId(it.songId), key = s && (it.key || s.key);
+      const s = byId(it.songId), key = s && (it.key || bandKey(s));
       const head = PARTS[it.part] && it.part !== part ? `<div class="part-h"><h2>${PARTS[part = it.part]}</h2></div>` : '';
       return head + (s ? `<a class="set-item" href="#/set/${enc(set.id)}/${i}" style="--h:${hueOf(s.title)}">
           <span class="num">${i + 1}</span>
@@ -1670,13 +1689,14 @@
           return `<div class="set-item" style="--h:0"><span class="num">${i + 1}</span><span class="si-body"><b>Missing song</b><small>It was deleted from the library</small></span>
             <div class="si-btns"><button data-rm="${i}" title="Remove">${icon('x')}</button></div></div>`;
         }
-        const k = keyInfo(s.key);
+        const usual = bandKey(s), k = keyInfo(usual), now = it.key || usual;
         const opts = k ? KEYS.filter((x) => keyInfo(x).minor === k.minor) : [];
+        for (const x of [usual, now]) if (k && !opts.includes(x)) opts.unshift(x);
         return `<div class="set-item" style="--h:${hueOf(s.title)}">
           <span class="num">${i + 1}</span>
           <a class="si-body" href="#/set/${enc(set.id)}/${i}"><b>${esc(s.title)}</b><small>${esc(byline(s))}${s.tempo ? ` · ${esc(s.tempo)} bpm` : ''}</small></a>
           ${k ? `<select class="si-key" data-key="${i}" aria-label="Key for this service">${opts.map((x) =>
-            `<option value="${x === s.key ? '' : esc(x)}"${(it.key || s.key) === x ? ' selected' : ''}>${esc(prettyKey(x))}</option>`).join('')}</select>` : ''}
+            `<option value="${x === usual ? '' : esc(x)}"${now === x ? ' selected' : ''}>${esc(prettyKey(x))}</option>`).join('')}</select>` : ''}
           <div class="si-btns">
             ${split ? `<button class="to-part" data-to="${i}" title="Move to ${PARTS[otherPart(it.part)]}">${it.part === first ? '↓' : '↑'} ${PARTS[otherPart(it.part)]}</button>` : ''}
             <button data-mv="${i}" data-d="-1" title="Move up" ${i === 0 && (!split || it.part === first) ? 'disabled' : ''}>${icon('up')}</button>
@@ -1737,7 +1757,7 @@
       const r = (s) => { const t = s.title.toLowerCase(); return !q || t.startsWith(q) ? 0 : t.includes(q) ? 1 : `${s.artist} ${featOf(s).join(' ')}`.toLowerCase().includes(q) ? 2 : 9; };
       $('#pl', d).innerHTML = [...songs].filter((s) => r(s) < 9).sort((a, b) => r(a) - r(b) || a.title.localeCompare(b.title))
         .map((s) => `<label class="pick-row" style="--h:${hueOf(s.title)}"><input type="checkbox" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}>
-          <span class="av">${esc(prettyKey(s.key))}</span><span><b>${esc(s.title)}</b><small>${esc(byline(s))}</small></span>${inSet.has(s.id) ? '<em>In set</em>' : ''}</label>`).join('')
+          <span class="av">${esc(prettyKey(bandKey(s)))}</span><span><b>${esc(s.title)}</b><small>${esc(byline(s))}</small></span>${inSet.has(s.id) ? '<em>In set</em>' : ''}</label>`).join('')
         || '<p style="padding:12px 8px">No songs match.</p>';
     };
     $('#pq', d).addEventListener('input', draw);
@@ -1788,10 +1808,23 @@
     { label: 'Parts', sets: [{ kind: 'jump', items: ['@ Back here', '↩ Go back'] }, { kind: 'own', items: ['<Your own>'] }, { kind: 'sec', items: ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Tag', 'Turnaround', 'Interlude', 'Instrumental', 'Refrain', 'Vamp', 'Outro', 'Ending'] }] },
   ];
 
+  // Typing in the editor is kept on this device until it's saved, so closing it by accident loses nothing.
+  const draftKey = () => (team ? spaceKey('drafts') : 'stobite-chords:drafts');
+  function putDraft(key, id, draft) {
+    const all = readJSON(key, {});
+    if (draft) all[id] = draft; else if (all[id]) delete all[id]; else return;
+    try { localStorage.setItem(key, JSON.stringify(all)); } catch { /* full: the editor still works, Save will say so */ }
+  }
+  addEventListener('pagehide', () => state.keepDraft?.());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) state.keepDraft?.(); });
+
   function viewEditor(id) {
     const existing = id ? byId(id) : null;
     if (id && !existing) { go('#/'); return; }
-    const s = existing || { title: '', artist: '', key: '', tempo: '', time: '4/4', info: '', chart: '', tags: [] };
+    const dKey = draftKey(), dId = id || 'new', draft = readJSON(dKey, {})[dId];
+    const blank = { title: '', artist: '', key: '', tempo: '', time: '4/4', info: '', chart: '', tags: [] };
+    const s = { ...(existing || blank), ...(draft ? draft.song : {}) };
+    const changedSince = draft && existing && (existing.updated || 0) !== draft.updated;
     const keys = !s.key || KEYS.includes(s.key) ? KEYS : [s.key, ...KEYS];
     const times = TIMES.includes(s.time) ? TIMES : [s.time, ...TIMES];
     document.title = `${existing ? 'Edit' : 'New song'} · Stobite Chords`;
@@ -1806,6 +1839,8 @@
         </div>
       </header>
       <div class="content wrap-editor" style="padding-top:16px">
+        ${draft ? `<div class="warn-bar draft-bar">${icon('info')}<span><b>Your unsaved ${existing ? 'changes are' : 'song is'} back.</b> ${changedSince ? 'This song was also changed somewhere else since then. Saving replaces that.' : `Tap Save to keep ${existing ? 'them' : 'it'}.`}</span>
+          <button type="button" class="btn ghost" id="dropDraft">${existing ? 'Use the saved song' : 'Start again'}</button></div>` : ''}
         <form class="card" id="f" onsubmit="return false">
           <div class="fields">
             <label class="field full">Title<input name="title" required value="${esc(s.title)}" placeholder="Song title"></label>
@@ -1991,6 +2026,33 @@ Jesus is the answer</pre>
     wireEditorExtras(f, ta, draw);
     $('#helpBtn').addEventListener('click', () => { const h = $('#help'); h.open = true; h.scrollIntoView({ behavior: 'smooth' }); });
 
+    const collect = () => ({
+      title: f.title.value, artist: f.artist.value, featuring: f.featuring.value, key: f.key.value, playKey: f.playKey.value, tempo: f.tempo.value,
+      time: f.time.value, tags: parseTags(), video: f.video.value, info: f.info.value, chart: ta.value,
+    });
+    const base = draft ? draft.base : JSON.stringify(collect()); // the song before any typing
+    let kept = draft ? JSON.stringify(draft.song) : base;
+    const keep = () => {
+      const song = collect(), now = JSON.stringify(song);
+      if (now !== kept) {
+        kept = now;
+        putDraft(dKey, dId, now === base ? null : { song, base, updated: draft ? draft.updated : existing ? existing.updated || 0 : 0 });
+      }
+      return now !== base;
+    };
+    const timer = setInterval(keep, 1000);
+    const stopKeeping = () => { clearInterval(timer); state.keepDraft = state.leaveEditor = null; };
+    const dropDraft = () => { stopKeeping(); putDraft(dKey, dId, null); };
+    state.keepDraft = keep;
+    state.leaveEditor = () => {
+      if (keep()) toast(existing ? 'Not saved yet. Your changes are kept for when you tap Edit again' : 'Not saved yet. Your song is kept: tap + to carry on');
+      stopKeeping();
+    };
+    $('#dropDraft')?.addEventListener('click', () => {
+      if (!confirm(existing ? 'Throw away your unsaved changes?' : 'Throw away this unsaved song?')) return;
+      dropDraft(); viewEditor(id);
+    });
+
     $('#save').addEventListener('click', () => {
       const title = f.title.value.trim();
       if (!title) { f.title.focus(); toast('Give the song a title'); return; }
@@ -2016,12 +2078,13 @@ Jesus is the answer</pre>
       if (existing) { Object.assign(existing, data); sid = existing.id; }
       else { sid = uid(); songs.push({ id: sid, ...data }); }
       if (!saveLibrary()) return;
+      dropDraft();
       ensureArtists();
       toast(changed ? `Saved. ${changed} letter chord${changed > 1 ? 's' : ''} turned into numbers (key of ${prettyKey(key)})` : 'Saved');
       go('#/s/' + enc(sid));
     });
     $('#del')?.addEventListener('click', () => {
-      if (confirmDelete([existing.id])) go('#/');
+      if (confirmDelete([existing.id])) { dropDraft(); go('#/'); }
     });
   }
 
@@ -2346,6 +2409,7 @@ Jesus is the answer</pre>
     $('#wipe')?.addEventListener('click', () => {
       if (!confirm('Erase ALL songs and setlists on this device? This cannot be undone. Share your library first if you want a backup.')) return;
       songs = []; setlists = []; prefs.favs = []; prefs.recent = [];
+      localStorage.removeItem(draftKey());
       saveLibrary(); saveSets(); savePrefs(); renderNav(); toast('Everything erased'); viewSettings();
     });
   }
@@ -3034,7 +3098,7 @@ Jesus is the answer</pre>
       try {
         if (sync.client && sync.userId) await sync.client.from('team_members').delete().eq('team_id', old.id).eq('user_id', sync.userId);
       } catch { /* offline: leaving locally is still fine */ }
-      for (const k of ['songs', 'setlists', 'artists', 'trash', 'synced']) { try { localStorage.removeItem(`stobite-chords:team:${old.id}:${k}`); } catch { /* ignore */ } }
+      for (const k of ['songs', 'setlists', 'artists', 'trash', 'synced', 'drafts']) { try { localStorage.removeItem(`stobite-chords:team:${old.id}:${k}`); } catch { /* ignore */ } }
       enterTeam(null);
       if (x === 'keep') mergeAll({ songs: teamSongs, setlists: teamSets });
       d.close();
@@ -3575,7 +3639,7 @@ Jesus is the answer</pre>
     return changed;
   }
 
-  const keyLabel = (s) => esc(prettyKey(s.key) || '—');
+  const keyLabel = (s) => esc(prettyKey(bandKey(s)) || '—');
   /**
    * The picture on song cards: the artist's portrait when there is one, otherwise the key.
    * (Settings → Song pictures can switch it back to always showing the key.)
