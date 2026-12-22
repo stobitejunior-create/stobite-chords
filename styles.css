@@ -530,8 +530,8 @@ dialog.sheet { width: min(500px, calc(100vw - 24px)); }
   background: var(--surface); border: 2px solid var(--line); color: transparent; z-index: 1;
 }
 .song-grid.selecting .song-card .pick .ic { width: 14px; height: 14px; stroke-width: 3; }
-.song-grid.selecting .song-card.picked { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
-.song-grid.selecting .song-card.picked .pick { background: var(--danger); border-color: var(--danger); color: #fff; }
+.song-grid.selecting .song-card.picked { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.song-grid.selecting .song-card.picked .pick { background: var(--primary); border-color: var(--primary); color: #fff; }
 .selbar {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 35;
   display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 18px; border-radius: 999px;
@@ -1054,4 +1054,30 @@ dialog.more-menu { background: var(--bg); }
   .used { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 8px; }
   .used::-webkit-scrollbar { display: none; }
   .used > * { flex: none; }
+}
+
+/* Songs page: the next service */
+.next-set { display: flex; align-items: center; gap: 14px; padding: 10px 16px 10px 10px; margin: 0 0 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); color: inherit; text-decoration: none; }
+.next-set .ns-b { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.next-set .ns-b small { color: var(--primary); font-weight: 800; font-size: 12.5px; }
+.next-set .ns-b b { font-size: 17px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-set .ns-b span { color: var(--muted); font-size: 13.5px; }
+.next-set > .ic { width: 18px; height: 18px; color: var(--faint); flex: none; }
+
+.set-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; }
+.msg { font: inherit; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 14px; padding: 14px 16px; margin: 0 0 16px; max-height: 50vh; overflow: auto; }
+
+/* several songs picked */
+.sel-top, .sel-acts { display: flex; align-items: center; gap: 8px; }
+dialog.tag-songs .tag-suggest { margin: 0 0 14px; max-height: 40vh; overflow: auto; }
+dialog.tag-songs .tag-suggest .chip { font-size: 14px; padding: 7px 13px; }
+dialog.tag-songs .chip small { margin-left: 6px; opacity: .65; font-size: 11.5px; }
+dialog.tag-songs .field { margin-bottom: 16px; }
+@media (max-width: 700px) {
+  .selbar { flex-direction: column; align-items: stretch; border-radius: 22px; padding: 10px; width: calc(100vw - 24px); max-width: 440px; }
+  .sel-top { padding-left: 8px; }
+  .sel-top > span { margin-right: auto; }
+  .sel-top .btn { min-height: 36px; }
+  .sel-acts .btn { flex: 1 1 auto; justify-content: center; padding-inline: 10px; }
+  .song-grid.selecting { padding-bottom: 110px; }
 }

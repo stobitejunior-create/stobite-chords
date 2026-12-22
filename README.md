@@ -55,11 +55,13 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - Admin audit: Settings → Preferences → Audit (admin password) lists every song with who last edited it and when. Tap a song to see every earlier version, who made it and what changed, and restore any of them for the whole team (needs supabase/schema.sql updates 7 and 8).
 - Artist photos are protected: a blank photo can't overwrite one by accident (the database keeps the old photo unless you removed it on purpose), and a device that still has the photo sends it back to the team.
 - Lost the team code? Settings → Team → Find our team (admin password) lists every team with its code.
-- Delete a song from its page, or tap Select in the library to delete several at once (with Undo).
+- Delete a song from its page, or tap **Select** on the Songs page to add several songs to a setlist, tag them together or delete them (each with Undo).
 - Keys, Bass (bass note only) or Lyrics-only view.
 - Song page: star, **More** (add to setlist, share, print, delete or take out of the setlist) and Edit. In a setlist, full screen has Previous and Next buttons.
 - The editor asks for title, artist, key and lyrics; the rest is under **More details**.
 - Typing in the song editor is kept as a draft on the device until you tap Save.
+- The next service's setlist sits at the top of the Songs page.
+- **Send as message** gives a setlist in plain words (songs, keys, order). **Copy setlist** makes a new one for the next Sunday with the same songs and keys, without the notes.
 - Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
 - Full screen with a play button for auto-scroll (speed set in Settings, adjustable while scrolling), and a metronome with a click or a flash only.
 - Tap tempo, colour-coded sections, a summary of the chords used, and print.

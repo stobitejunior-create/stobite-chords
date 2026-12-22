@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 71; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 72; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -865,7 +865,8 @@
   function allTags() {
     const set = new Map();
     for (const s of songs) for (const t of tagsOf(s)) set.set(t.toLowerCase(), t);
-    return [...set.values()].sort((a, b) => a.localeCompare(b));
+    const lead = (x) => (same(x, 'Praise') ? 0 : same(x, 'Worship') ? 1 : 2); // the two used most come first
+    return [...set.values()].sort((a, b) => lead(a) - lead(b) || a.localeCompare(b));
   }
 
   function songCard(s, picked) {
@@ -881,6 +882,21 @@
     </a>`;
   }
 
+  /** The next service's setlist (or both, when there are two that day), one tap from the Songs page. */
+  function nextSetsHTML() {
+    const today = isoDay(new Date());
+    const coming = setlists.filter((x) => (x.date || '') >= today && x.items.some((i) => byId(i.songId))).sort((a, b) => a.date.localeCompare(b.date));
+    return coming.filter((x) => x.date === coming[0].date).slice(0, 3).map((x) => {
+      const d = dateParts(x.date), n = x.items.filter((i) => byId(i.songId)).length;
+      const days = Math.round((new Date(x.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5);
+      const day = new Date(x.date + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long' });
+      const when = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days < 7 ? `This ${day}` : d.long;
+      return `<a class="next-set" href="#/set/${enc(x.id)}" style="--h:${hueOf(x.id)}">
+        <span class="date-pill"><small>${esc(d.wd)}</small><b>${esc(d.day)}</b></span>
+        <span class="ns-b"><small>${esc(when)}</small><b>${esc(x.name)}</b><span>${n} song${n === 1 ? '' : 's'}</span></span>${icon('chevR')}</a>`;
+    }).join('');
+  }
+
   function viewSongs(fav) {
     document.title = fav ? 'Favorites · Stobite Chords' : 'Stobite Chords';
     const recent = prefs.recent.map(byId).filter(Boolean).slice(0, 8);
@@ -890,12 +906,13 @@
       <header class="topbar">
         <div class="tb-title"><h1>${fav ? 'Favorites' : 'Songs'}</h1><p class="sub"><span id="count"></span>${team ? ` · <a class="sync-pill inline" href="#/settings" data-sync>${syncPill()}</a>` : ''}</p></div>
         <div class="tb-actions">
-          <button class="btn ${state.selecting ? 'primary' : 'soft'}" data-act="select" title="Choose songs to delete">${icon('check')}<span>${state.selecting ? 'Done' : 'Select'}</span></button>
+          <button class="btn ${state.selecting ? 'primary' : 'soft'}" data-act="select" title="Choose several songs">${icon('check')}<span>${state.selecting ? 'Done' : 'Select'}</span></button>
           ${cogBtn()}
         </div>
       </header>
       <div class="content">
         ${!team && cloudReady() ? `<a class="warn-bar" href="#/settings">${icon('info')}<span><b>These songs are only on this device.</b> Create or join your team so they're kept safely online.</span></a>` : ''}
+        ${fav || state.selecting ? '' : nextSetsHTML()}
         ${!fav && recent.length > 1 ? `<h2 class="h-sm">Jump back in</h2><div class="rail">${recent.map((s) => `
           <a class="rc" href="#/s/${enc(s.id)}" style="--h:${hueOf(s.title)}"><b>${esc(s.title)}</b><span>Key ${esc(prettyKey(bandKey(s)))}</span></a>`).join('')}</div>` : ''}
         <div class="searchbar">${icon('search')}<input type="search" id="q" placeholder="Search title, artist or lyrics…" value="${esc(state.query)}" autocomplete="off"></div>
@@ -973,10 +990,84 @@
     if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar'; main.append(bar); }
     const n = state.selected.size;
     const everything = state.visible.length && state.visible.every((id) => state.selected.has(id));
-    bar.innerHTML = `<span><b>${n}</b> selected</span>
-      ${everything ? '' : '<button class="btn ghost" data-act="select-all">Select all</button>'}
-      ${n ? '<button class="btn ghost" data-act="select-clear">Clear</button>' : ''}
-      <button class="btn danger-fill" data-act="delete-selected" ${n ? '' : 'disabled'}>${icon('trash')}Delete</button>`;
+    bar.innerHTML = `<div class="sel-top"><span><b>${n}</b> selected</span>
+        ${everything ? '' : '<button class="btn ghost" data-act="select-all">Select all</button>'}
+        ${n ? '<button class="btn ghost" data-act="select-clear">Clear</button>' : ''}</div>
+      <div class="sel-acts">
+        <button class="btn soft" data-act="set-selected" ${n ? '' : 'disabled'}>${icon('listPlus')}Add to setlist</button>
+        <button class="btn soft" data-act="tag-selected" ${n ? '' : 'disabled'}>Tag</button>
+        <button class="btn danger-fill" data-act="delete-selected" ${n ? '' : 'disabled'}>${icon('trash')}Delete</button></div>`;
+  }
+
+  function endSelect() {
+    state.selecting = false; state.selected = new Set();
+    if (state.route.name === 'songs') viewSongs(state.route.fav);
+  }
+
+  /** Add or remove tags on several songs at once. */
+  function openTagSongs(list, done) {
+    const auto = [NEEDS, NEED_LYRICS, NEED_BPM, NEED_KEY]; // these come and go by themselves
+    const names = new Map();
+    for (const x of [...TAG_SUGGESTIONS, ...allTags(), ...list.flatMap((s) => s.tags || [])]) if (!auto.some((a) => same(a, x)) && !names.has(x.toLowerCase())) names.set(x.toLowerCase(), x);
+    const has = (s, x) => (s.tags || []).some((y) => same(y, x));
+    const want = new Map(); // tag -> true (put on all) / false (take off all); not listed = leave alone
+    const d = modal(`
+      <h2>Tag ${list.length} song${list.length === 1 ? '' : 's'}</h2>
+      <p>Tap a tag to put it on ${list.length === 1 ? 'this song' : 'all of these songs'}. Tap again to take it off.</p>
+      <div class="tag-suggest" id="tgs"></div>
+      <div class="field"><div class="with-btn"><input id="tgNew" placeholder="Another tag…" autocomplete="off" aria-label="Another tag"><button type="button" class="btn soft" id="tgAdd">Add</button></div></div>
+      <div class="row"><form method="dialog"><button class="btn ghost" autofocus>Cancel</button></form><button class="btn primary" id="tgSave" disabled>Save</button></div>`, 'tag-songs');
+    const draw = () => {
+      $('#tgs', d).innerHTML = [...names].map(([k, x]) => {
+        const n = list.filter((s) => has(s, x)).length, on = want.has(k) ? want.get(k) : n === list.length;
+        return `<button type="button" class="chip${on ? ' on' : ''}" data-tag="${esc(k)}" aria-pressed="${on}">${esc(x)}${!want.has(k) && n && !on ? `<small>${n} of ${list.length}</small>` : ''}</button>`;
+      }).join('');
+      $('#tgSave', d).disabled = !want.size;
+    };
+    const addNew = () => {
+      const inp = $('#tgNew', d);
+      for (const x of inp.value.split(',').map((y) => y.trim()).filter(Boolean)) {
+        const k = x.toLowerCase();
+        if (auto.some((a) => same(a, x))) { toast(`“${x}” is put on by itself`); continue; }
+        if (!names.has(k)) names.set(k, x);
+        want.set(k, true);
+      }
+      inp.value = ''; draw();
+    };
+    $('#tgs', d).addEventListener('click', (e) => {
+      const k = e.target.closest('[data-tag]')?.dataset.tag;
+      if (!k) return;
+      const all = list.every((s) => has(s, names.get(k)));
+      want.set(k, !(want.has(k) ? want.get(k) : all));
+      if (want.get(k) === all && (all || !list.some((s) => has(s, names.get(k))))) want.delete(k); // back to how it was
+      draw();
+    });
+    $('#tgAdd', d).addEventListener('click', addNew);
+    $('#tgNew', d).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNew(); } });
+    $('#tgNew', d).addEventListener('input', (e) => { $('#tgSave', d).disabled = !want.size && !e.target.value.trim(); });
+    $('#tgSave', d).addEventListener('click', () => {
+      addNew(); // a tag typed but not added yet still counts
+      if (!want.size) return;
+      const before = new Map(), now = Date.now();
+      for (const { id } of list) {
+        const s = byId(id); // the team may have changed it while this was open
+        if (!s) continue;
+        const old = s.tags || [];
+        const next = old.filter((x) => want.get(x.toLowerCase()) !== false);
+        for (const [k, on] of want) if (on && !next.some((x) => same(x, k))) next.push(names.get(k));
+        if (next.join('|') === old.join('|')) continue;
+        before.set(s.id, old);
+        s.tags = next; s.updated = now;
+      }
+      saveLibrary(); d.close(); done?.();
+      const n = before.size;
+      toast(n ? `Changed the tags on ${n} song${n === 1 ? '' : 's'}` : 'Those songs already had those tags', 'Undo', n ? () => {
+        for (const [id, tags] of before) { const s = byId(id); if (s) { s.tags = tags; s.updated = Date.now(); } }
+        saveLibrary(); if (state.route.name === 'songs') viewSongs(state.route.fav);
+        toast('Tags put back');
+      } : null);
+    });
+    draw();
   }
 
   /** Delete songs (after asking), removing them from favorites, recents and setlists. Offers Undo. */
@@ -1513,6 +1604,8 @@
       case 'delete-selected':
         if (confirmDelete([...state.selected])) { state.selecting = false; state.selected = new Set(); viewSongs(state.route.fav); }
         break;
+      case 'set-selected': openAddToSet([...state.selected].map(byId).filter(Boolean), endSelect); break;
+      case 'tag-selected': openTagSongs([...state.selected].map(byId).filter(Boolean), endSelect); break;
       case 'delete-song': if (confirmDelete([s.id])) go('#/'); break;
       case 'unset-song': {
         const set = state.set, at = state.setIdx, item = set.items[at];
@@ -1530,7 +1623,7 @@
       }
       case 'share-lib': openShare(songs, 'your library', setlists); break;
       case 'fav': toggleFav(s); break;
-      case 'add-to-set': openAddToSet(s); break;
+      case 'add-to-set': openAddToSet([s]); break;
       case 'share-song': openShare([s], `“${s.title}”`); break;
       case 'print': window.print(); break;
       case 'listen': openListen(s); break;
@@ -1564,11 +1657,14 @@
   }
 
   /* ================= setlists ================= */
-  function nextSunday() {
-    const d = new Date();
-    d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+  function isoDay(d) {
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+  function nextSunday(weeks = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + ((7 - d.getDay()) % 7) + weeks * 7);
+    return isoDay(d);
   }
   const bySetDate = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || 0) - (a.updated || 0);
   function dateParts(iso) {
@@ -1609,9 +1705,9 @@
     if (split) groupParts(set, first);
   }
 
-  function newSet(withSong) {
+  function newSet(withSongs = []) {
     const date = nextSunday();
-    const set = { id: uid(), name: 'Sunday Service', date, notes: '', items: withSong ? [{ songId: withSong.id, key: '' }] : [], updated: Date.now() };
+    const set = { id: uid(), name: 'Sunday Service', date, notes: '', items: withSongs.map((s) => ({ songId: s.id, key: '' })), updated: Date.now() };
     setlists.push(set);
     saveSets();
     return set;
@@ -1644,6 +1740,53 @@
     $('#newSet2')?.addEventListener('click', make);
   }
 
+  /** A setlist in plain words, for a text or WhatsApp message: songs, keys and order. */
+  function setMessage(set) {
+    const out = [set.name];
+    if (set.date) out.push(dateParts(set.date).long);
+    let part = '', n = 0;
+    out.push('');
+    for (const it of set.items) {
+      const s = byId(it.songId);
+      if (!s) continue;
+      if (PARTS[it.part] && it.part !== part) { if (n) out.push(''); out.push(PARTS[part = it.part].toUpperCase()); }
+      const key = it.key || bandKey(s);
+      out.push(`${++n}. ${s.title}${key ? ` (${prettyKey(key)})` : ''}`);
+    }
+    if ((set.notes || '').trim()) out.push('', set.notes.trim());
+    return out.join('\n');
+  }
+  function openSetMessage(set) {
+    const text = setMessage(set);
+    const d = modal(`
+      <h2>Send as message</h2>
+      <pre class="msg">${esc(text)}</pre>
+      <div class="row"><form method="dialog"><button class="btn ghost">Close</button></form>
+        <button class="btn ${navigator.share ? 'soft' : 'primary'}" data-m="copy">${icon('copy')}Copy</button>
+        ${navigator.share ? `<button class="btn primary" data-m="send">${icon('share')}Send</button>` : ''}</div>`);
+    d.addEventListener('click', async (e) => {
+      const m = e.target.closest('[data-m]')?.dataset.m;
+      if (!m) return;
+      if (m === 'send') {
+        try { await navigator.share({ text }); d.close(); } catch (err) { if (err && err.name !== 'AbortError') toast('Could not open sending. Tap Copy instead'); }
+        return;
+      }
+      const ok = await copyText(text);
+      if (ok) d.close();
+      toast(ok ? 'Copied. Paste it in a message' : 'Could not copy on this browser');
+    });
+  }
+  /** The same songs, order and keys for another service. Notes belong to the day, so they stay behind. */
+  function copySet(set) {
+    const date = nextSunday();
+    const copy = { id: uid(), name: set.name, date: date === set.date ? nextSunday(1) : date, notes: '', items: set.items.filter((i) => byId(i.songId)).map(cleanItem), updated: Date.now() };
+    setlists.push(copy);
+    saveSets(); renderNav();
+    editingSet = copy.id;
+    go('#/set/' + enc(copy.id));
+    toast(`Copied. This one is for ${dateParts(copy.date).long}`);
+  }
+
   /** The setlist as a plain list to read and play from. Edit opens the controls. */
   function showSet(set) {
     const n = set.items.length;
@@ -1670,8 +1813,14 @@
         <h1>${esc(set.name)}</h1>
         <p class="sub">${set.date ? `${esc(dateParts(set.date).long)} · ` : ''}${n} song${n === 1 ? '' : 's'}</p>
         ${(set.notes || '').trim() ? `<p class="set-notes">${esc(set.notes.trim())}</p>` : ''}
+        <div class="set-acts">
+          <button class="btn soft" id="msgSet">${icon('share')}Send as message</button>
+          <button class="btn soft" id="copySet">${icon('copy')}Copy setlist</button>
+        </div>
         <div class="set-items">${rows}</div>
       </div>`;
+    $('#msgSet').addEventListener('click', () => openSetMessage(set));
+    $('#copySet').addEventListener('click', () => copySet(set));
     $('#shareSet').addEventListener('click', () => openShare(set.items.map((it) => byId(it.songId)).filter(Boolean), `“${set.name}”`, [set]));
     $('#editSet').addEventListener('click', () => { editingSet = set.id; viewSet(set.id); window.scrollTo(0, 0); });
   }
@@ -1834,13 +1983,16 @@
     draw();
   }
 
-  function openAddToSet(s) {
-    const list = [...setlists].sort(bySetDate);
+  /** Add one song, or several picked on the Songs page, to a setlist. */
+  function openAddToSet(list, done) {
+    const one = list.length === 1, what = one ? `“${list[0].title}”` : `${list.length} songs`;
+    const sets = [...setlists].sort(bySetDate);
     const d = modal(`
       <h2>Add to setlist</h2>
-      <p>Add “${esc(s.title)}” to a service.</p>
+      <p>Add ${esc(what)} to a service.</p>
       <div class="stack">
-        ${list.map((x) => `<button class="btn" data-set="${esc(x.id)}">${icon('list')}<span style="flex:1;text-align:left">${esc(x.name)}<br><small class="sub">${esc(dateParts(x.date).long)}</small></span>${x.items.some((i) => i.songId === s.id) ? '<small class="sub">Already in</small>' : ''}</button>`).join('')}
+        ${sets.map((x) => { const n = list.filter((s) => x.items.some((i) => i.songId === s.id)).length;
+          return `<button class="btn" data-set="${esc(x.id)}">${icon('list')}<span style="flex:1;text-align:left">${esc(x.name)}<br><small class="sub">${esc(dateParts(x.date).long)}</small></span>${n ? `<small class="sub">${one ? 'Already in' : `${n} already in`}</small>` : ''}</button>`; }).join('')}
         <button class="btn soft" data-set="__new">${icon('plus')}New setlist</button>
       </div>
       <div class="row"><form method="dialog"><button class="btn ghost">Close</button></form></div>`);
@@ -1848,14 +2000,25 @@
       const b = e.target.closest('[data-set]');
       if (!b) return;
       if (b.dataset.set === '__new') {
-        const set = newSet(s);
+        const set = newSet(list);
         d.close(); renderNav(); toast('New setlist created'); go('#/set/' + enc(set.id));
         return;
       }
       const set = setById(b.dataset.set);
-      addToSet(set, [s.id]);
+      // several at once: the ones already in that setlist aren't added twice
+      const add = one ? list : list.filter((s) => !set.items.some((i) => i.songId === s.id));
+      d.close();
+      if (!add.length) { toast(`They are all in “${set.name}” already`); return; }
+      const before = set.items.map((i) => ({ ...i }));
+      addToSet(set, add.map((s) => s.id));
       set.updated = Date.now(); saveSets();
-      d.close(); toast(`Added to “${set.name}”`);
+      done?.();
+      const skipped = list.length - add.length;
+      toast(`Added ${one ? '' : `${add.length} song${add.length === 1 ? '' : 's'} `}to “${set.name}”${skipped ? ` (${skipped} already there)` : ''}`, 'Undo', () => {
+        const now = setById(set.id);
+        if (!now) return;
+        now.items = before; now.updated = Date.now(); saveSets(); toast('Taken out again');
+      });
     });
   }
 
@@ -2570,6 +2733,7 @@ Jesus is the answer</pre>
     const file = typeof File === 'function' ? new File([json], name, { type: 'application/json' }) : null;
     const nativeFiles = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
     const link = canLink() && json.length < 60000;
+    const oneSet = sets.length === 1 && list.length !== songs.length ? sets[0] : null;
     const d = modal(`
       <h2>Share ${esc(label)}</h2>
       <p>${list.length} song${list.length === 1 ? '' : 's'}${sets.length ? ` · ${sets.length} setlist${sets.length > 1 ? 's' : ''}` : ''}. The other person opens Stobite Chords, taps <b>Import</b>, and picks the file or pastes what you sent.${link ? ' A link imports with one tap.' : ''}</p>
@@ -2577,7 +2741,7 @@ Jesus is the answer</pre>
         ${nativeFiles ? `<button class="btn primary" data-x="native">${icon('share')}Share file…</button>` : ''}
         ${link ? `<button class="btn${nativeFiles ? '' : ' primary'}" data-x="link">${icon('link')}Copy share link</button>` : ''}
         <button class="btn" data-x="download">${icon('file')}Download file</button>
-        <button class="btn" data-x="copy">${icon('copy')}Copy as text</button>
+        ${oneSet ? `<button class="btn" data-x="message">${icon('copy')}Send as message (songs and keys)</button>` : `<button class="btn" data-x="copy">${icon('copy')}Copy code to paste into Import</button>`}
       </div>
       <div class="row"><form method="dialog"><button class="btn ghost">Close</button></form></div>`);
     d.addEventListener('click', async (e) => {
@@ -2585,6 +2749,7 @@ Jesus is the answer</pre>
       if (!x) return;
       try {
         if (x === 'native') await navigator.share({ files: [file], title: name });
+        else if (x === 'message') { d.close(); openSetMessage(oneSet); return; }
         else if (x === 'download') { download(name, json); toast('File saved'); }
         else if (x === 'copy') toast((await copyText(json)) ? 'Copied. Paste it in a message' : 'Could not copy on this browser');
         else if (x === 'link') {
