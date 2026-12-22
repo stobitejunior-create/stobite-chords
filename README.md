@@ -61,7 +61,7 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - The editor asks for title, artist, key and lyrics; the rest is under **More details**.
 - Typing in the song editor is kept as a draft on the device until you tap Save.
 - The next service's setlist sits at the top of the Songs page.
-- **Send as message** gives a setlist in plain words (songs, keys, order). **Copy setlist** makes a new one for the next Sunday with the same songs and keys, without the notes.
+- **Send as message** gives a setlist in plain words (songs, order, key and bpm).
 - Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
 - Full screen with a play button for auto-scroll (speed set in Settings, adjustable while scrolling), and a metronome with a click or a flash only.
 - Tap tempo, colour-coded sections, a summary of the chords used, and print.

@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 72; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 73; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1661,9 +1661,9 @@
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
-  function nextSunday(weeks = 0) {
+  function nextSunday() {
     const d = new Date();
-    d.setDate(d.getDate() + ((7 - d.getDay()) % 7) + weeks * 7);
+    d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
     return isoDay(d);
   }
   const bySetDate = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || 0) - (a.updated || 0);
@@ -1741,17 +1741,33 @@
   }
 
   /** A setlist in plain words, for a text or WhatsApp message: songs, keys and order. */
+  // Messages can't carry formatting from here, so the headings use bold letter shapes, which look bold in any app.
+  const boldCaps = (x) => x.toUpperCase().replace(/[A-Z]/g, (c) => String.fromCodePoint(0x1D5D4 + c.charCodeAt(0) - 65));
+  /** Is the setlist's name just its date ("Wednesday, December 23, 2026", "Wed 23 Dec"), or does it have the date in it? */
+  function dateInName(set) {
+    if (!set.date) return '';
+    const d = new Date(set.date + 'T12:00:00');
+    const words = (set.name.toLowerCase().match(/\p{L}+|\d+/gu) || []).map((w) => w.replace(/^0+(?=\d)/, ''));
+    const forms = (o) => ['en-US', undefined].map((l) => d.toLocaleDateString(l, o).toLowerCase().replace(/\./g, ''));
+    const months = [...forms({ month: 'long' }), ...forms({ month: 'short' })], days = [...forms({ weekday: 'long' }), ...forms({ weekday: 'short' })];
+    const num = String(d.getDate()), mon = String(d.getMonth() + 1), yr = String(d.getFullYear());
+    const numeric = /\d+[/.-]\d+/.test(set.name) && words.includes(num) && words.includes(mon);
+    if (!numeric && !(words.includes(num) && words.some((w) => months.includes(w)))) return '';
+    const known = new Set([...months, ...days, num, yr, yr.slice(2), ...(numeric ? [mon] : []), 'st', 'nd', 'rd', 'th', 'of', 'the']);
+    return words.every((w) => known.has(w)) ? 'only' : 'has';
+  }
   function setMessage(set) {
-    const out = [set.name];
-    if (set.date) out.push(dateParts(set.date).long);
+    const long = set.date ? dateParts(set.date).long : '', named = dateInName(set);
+    const out = named === 'only' ? [long] : named === 'has' || !long ? [set.name] : [set.name, long]; // the date is said once
     let part = '', n = 0;
     out.push('');
     for (const it of set.items) {
       const s = byId(it.songId);
       if (!s) continue;
-      if (PARTS[it.part] && it.part !== part) { if (n) out.push(''); out.push(PARTS[part = it.part].toUpperCase()); }
+      if (PARTS[it.part] && it.part !== part) { if (n) out.push(''); out.push(boldCaps(PARTS[part = it.part])); }
       const key = it.key || bandKey(s);
-      out.push(`${++n}. ${s.title}${key ? ` (${prettyKey(key)})` : ''}`);
+      const info = [key && prettyKey(key), hasTempo(s) && `${s.tempo}bpm`].filter(Boolean).join(', ');
+      out.push(`${++n}. ${s.title}${info ? ` (${info})` : ''}`);
     }
     if ((set.notes || '').trim()) out.push('', set.notes.trim());
     return out.join('\n');
@@ -1776,17 +1792,6 @@
       toast(ok ? 'Copied. Paste it in a message' : 'Could not copy on this browser');
     });
   }
-  /** The same songs, order and keys for another service. Notes belong to the day, so they stay behind. */
-  function copySet(set) {
-    const date = nextSunday();
-    const copy = { id: uid(), name: set.name, date: date === set.date ? nextSunday(1) : date, notes: '', items: set.items.filter((i) => byId(i.songId)).map(cleanItem), updated: Date.now() };
-    setlists.push(copy);
-    saveSets(); renderNav();
-    editingSet = copy.id;
-    go('#/set/' + enc(copy.id));
-    toast(`Copied. This one is for ${dateParts(copy.date).long}`);
-  }
-
   /** The setlist as a plain list to read and play from. Edit opens the controls. */
   function showSet(set) {
     const n = set.items.length;
@@ -1815,12 +1820,10 @@
         ${(set.notes || '').trim() ? `<p class="set-notes">${esc(set.notes.trim())}</p>` : ''}
         <div class="set-acts">
           <button class="btn soft" id="msgSet">${icon('share')}Send as message</button>
-          <button class="btn soft" id="copySet">${icon('copy')}Copy setlist</button>
         </div>
         <div class="set-items">${rows}</div>
       </div>`;
     $('#msgSet').addEventListener('click', () => openSetMessage(set));
-    $('#copySet').addEventListener('click', () => copySet(set));
     $('#shareSet').addEventListener('click', () => openShare(set.items.map((it) => byId(it.songId)).filter(Boolean), `“${set.name}”`, [set]));
     $('#editSet').addEventListener('click', () => { editingSet = set.id; viewSet(set.id); window.scrollTo(0, 0); });
   }
