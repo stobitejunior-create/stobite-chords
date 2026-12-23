@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 74; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 75; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -1752,7 +1752,7 @@
   /** A setlist in plain words, for a text or WhatsApp message: songs, keys and order. */
   // Messages can't carry formatting from here, so the headings use bold letter shapes, which look bold in any app.
   const boldCaps = (x) => x.toUpperCase().replace(/[A-Z]/g, (c) => String.fromCodePoint(0x1D5D4 + c.charCodeAt(0) - 65));
-  /** Is the setlist's name just its date ("Wednesday, December 23, 2026", "Wed 23 Dec"), or does it have the date in it? */
+  /** Is the setlist's name just its date ("Wednesday, December 23, 2026", "Wed 23 Dec", "Wednesday"), or does it have the date in it? */
   function dateInName(set) {
     if (!set.date) return '';
     const d = new Date(set.date + 'T12:00:00');
@@ -1760,6 +1760,7 @@
     const forms = (o) => ['en-US', undefined].map((l) => d.toLocaleDateString(l, o).toLowerCase().replace(/\./g, ''));
     const months = [...forms({ month: 'long' }), ...forms({ month: 'short' })], days = [...forms({ weekday: 'long' }), ...forms({ weekday: 'short' })];
     const num = String(d.getDate()), mon = String(d.getMonth() + 1), yr = String(d.getFullYear());
+    if (words.length && words.every((w) => days.includes(w))) return 'only'; // just "Wednesday", and the date is a Wednesday
     const numeric = /\d+[/.-]\d+/.test(set.name) && words.includes(num) && words.includes(mon);
     if (!numeric && !(words.includes(num) && words.some((w) => months.includes(w)))) return '';
     const known = new Set([...months, ...days, num, yr, yr.slice(2), ...(numeric ? [mon] : []), 'st', 'nd', 'rd', 'th', 'of', 'the']);
