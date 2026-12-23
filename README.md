@@ -61,6 +61,7 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - The editor asks for title, artist, key and lyrics; the rest is under **More details**.
 - Typing in the song editor is kept as a draft on the device until you tap Save.
 - The next service's setlist sits at the top of the Songs page.
+- **Singers** (Settings → Singers): each person's highest comfortable note. In the song editor, **Highest notes** takes the top note of each part (C4 = middle C); they move with the key, the short way round. Pick who's singing in a setlist (all songs or one song) and each song says Comfortable, Will strain (1–2 half steps over) or Too high (3 or more), with a key that fits. Any part can be sung an octave lower, on the song or just for one setlist. **Who can sing it?** (song page → More) shows every singer. Shared with the team after supabase/schema.sql update 10.
 - **Send as message** gives a setlist in plain words (songs, order, key and bpm).
 - Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.
 - Full screen with a play button for auto-scroll (speed set in Settings, adjustable while scrolling), and a metronome with a click or a flash only.

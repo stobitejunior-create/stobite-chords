@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 73; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 74; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -65,6 +65,7 @@
   const PREF_KEY = 'stobite-chords:prefs';
   const TEAM_KEY = 'stobite-chords:team';
   const ART_KEY = 'stobite-chords:artists';
+  const SINGERS_KEY = 'stobite-chords:singers';
 
   function readJSON(key, fallback) {
     try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
@@ -81,13 +82,14 @@
   const setKey = () => (team ? spaceKey('setlists') : SET_KEY);
   const syncedKey = () => spaceKey('synced');
   const sync = { client: null, channel: null, status: 'off', detail: '', timer: 0, pushing: false, again: false, members: [], userId: null, pendingRefresh: false };
-  let synced = { songs: {}, sets: {}, artists: {} }; // what the server has: id -> { u: updated, d: deleted }
+  let synced = { songs: {}, sets: {}, artists: {}, singers: {} }; // what the server has: id -> { u: updated, d: deleted }
 
   const starterById = Object.fromEntries(STARTER_SONGS.map((s) => [s.id, s]));
-  let songs = [], setlists = [], artists = [];
-  let trash = { songs: [], sets: [], artists: [] }; // deleted items, kept in full so they can be restored: { item, at, sent }
+  let songs = [], setlists = [], artists = [], singers = []; // singers: { id, name, top: highest comfortable note, updated }
+  let trash = { songs: [], sets: [], artists: [], singers: [] }; // deleted items, kept in full so they can be restored: { item, at, sent }
   function trashKey() { return team ? spaceKey('trash') : 'stobite-chords:trash'; }
   function artistsKey() { return team ? spaceKey('artists') : ART_KEY; }
+  function singersKey() { return team ? spaceKey('singers') : SINGERS_KEY; }
   function loadSpace() {
     songs = readJSON(libKey(), null);
     if (!Array.isArray(songs)) songs = team ? [] : STARTER_SONGS.map((s) => ({ ...s, tags: [...s.tags] }));
@@ -98,10 +100,13 @@
     if (!Array.isArray(setlists)) setlists = [];
     synced = team ? readJSON(syncedKey(), { songs: {}, sets: {}, artists: {} }) : { songs: {}, sets: {}, artists: {} };
     if (!synced.artists) synced.artists = {};
+    if (!synced.singers) synced.singers = {};
+    singers = readJSON(singersKey(), []);
+    if (!Array.isArray(singers)) singers = [];
     artists = readJSON(artistsKey(), []);
     if (!Array.isArray(artists)) artists = [];
     trash = readJSON(trashKey(), null) || {};
-    for (const k of ['songs', 'sets', 'artists']) if (!Array.isArray(trash[k])) trash[k] = [];
+    for (const k of ['songs', 'sets', 'artists', 'singers']) if (!Array.isArray(trash[k])) trash[k] = [];
   }
   const saveTrash = () => writeJSON(trashKey(), trash);
   const trashFind = (kind, id) => trash[kind].find((t) => t.item.id === id);
@@ -807,7 +812,7 @@
       return;
     }
     state.leaveEditor?.();
-    $$('dialog.view-sheet, dialog.more-menu').forEach((d) => d.close());
+    $$('dialog.view-sheet, dialog.more-menu, dialog.fit-sheet').forEach((d) => d.close());
     state.route = r;
     stopScroll(true);
     toggleMetro(false);
@@ -1185,6 +1190,7 @@
           </div>
         </section>
         ${s.info ? `<div class="info-card" data-act="info">${icon('info')}<div>${esc(s.info)}</div></div>` : ''}
+        ${songFit(s, set && set.items[idx], key)}
         <div class="controls" id="controls"></div>
         <div class="used" id="used"></div>
         <article class="chart-card" id="chartCard">
@@ -1289,6 +1295,7 @@
     const item = (act, ic, label, cls = '') => `<button class="btn ghost ${cls}" data-act="${act}">${icon(ic)}${label}</button>`;
     const d = modal(`<div class="stack">
       ${item('add-to-set', 'listPlus', state.set ? 'Add to another setlist' : 'Add to a setlist')}
+      ${item('fit', 'mic', 'Who can sing it?')}
       ${item('share-song', 'share', 'Share song')}
       ${item('print', 'printer', 'Print')}
       ${state.set ? item('unset-song', 'listMinus', 'Take out of this setlist') : item('delete-song', 'trash', 'Delete song', 'danger')}
@@ -1641,6 +1648,7 @@
       case 'new-set': newSet(); break;
       case 'view': openView(); break;
       case 'more': openMore(); break;
+      case 'fit': openFit(s, state.set, state.setIdx); break;
       case 'info': b.classList.toggle('open'); break;
     }
   }
@@ -1681,7 +1689,8 @@
   const PARTS = { worship: 'Worship', praise: 'Praise' };
   const otherPart = (p) => (p === 'praise' ? 'worship' : 'praise');
   const isSplit = (set) => set.items.some((i) => PARTS[i.part]);
-  const cleanItem = (i) => ({ songId: i.songId, key: String(i.key || ''), ...(PARTS[i.part] ? { part: i.part } : {}) });
+  const cleanItem = (i) => ({ songId: i.songId, key: String(i.key || ''), ...(PARTS[i.part] ? { part: i.part } : {}),
+    ...(i.singer ? { singer: String(i.singer) } : {}), ...(Array.isArray(i.low) ? { low: i.low.map(String) } : {}) });
   /** The part a song's own tags suggest, or '' when they say nothing (or both). */
   function tagPart(song) {
     const tags = song ? tagsOf(song).map((x) => x.toLowerCase()) : [];
@@ -1696,9 +1705,9 @@
   }
   const firstPart = (set) => (set.items.find((i) => PARTS[i.part]) || {}).part || 'worship';
   function addToSet(set, ids, part) {
-    const split = part || isSplit(set), first = firstPart(set);
+    const split = part || isSplit(set), first = firstPart(set), singer = setSingerOf(set);
     for (const id of ids) {
-      const it = { songId: id, key: '' };
+      const it = { songId: id, key: '', ...(singer ? { singer } : {}) };
       if (split) it.part = part || tagPart(byId(id)) || (set.items[set.items.length - 1] || {}).part || first;
       set.items.push(it);
     }
@@ -1801,7 +1810,7 @@
       const head = PARTS[it.part] && it.part !== part ? `<div class="part-h"><h2>${PARTS[part = it.part]}</h2></div>` : '';
       return head + (s ? `<a class="set-item" href="#/set/${enc(set.id)}/${i}" style="--h:${hueOf(s.title)}">
           <span class="num">${i + 1}</span>
-          <span class="si-body"><b>${esc(s.title)}</b><small>${esc(byline(s))}${s.tempo ? ` · ${esc(s.tempo)} bpm` : ''}</small></span>
+          <span class="si-body"><b>${esc(s.title)}</b><small>${esc(byline(s))}${s.tempo ? ` · ${esc(s.tempo)} bpm` : ''}</small>${fitLine(s, it, i)}</span>
           ${key ? `<span class="si-keyv">${esc(prettyKey(key))}</span>` : ''}</a>`
         : `<div class="set-item" style="--h:0"><span class="num">${i + 1}</span><span class="si-body"><b>Missing song</b><small>It was deleted from the library</small></span></div>`);
     }).join('');
@@ -1824,6 +1833,14 @@
         <div class="set-items">${rows}</div>
       </div>`;
     $('#msgSet').addEventListener('click', () => openSetMessage(set));
+    const tapFit = (e) => {
+      const b = e.target.closest('[data-fit]');
+      if (!b || (e.type === 'keydown' && e.key !== 'Enter')) return;
+      e.preventDefault(); e.stopPropagation();
+      openFit(byId(set.items[+b.dataset.fit].songId), set, +b.dataset.fit);
+    };
+    $('.set-items').addEventListener('click', tapFit);
+    $('.set-items').addEventListener('keydown', tapFit);
     $('#shareSet').addEventListener('click', () => openShare(set.items.map((it) => byId(it.songId)).filter(Boolean), `“${set.name}”`, [set]));
     $('#editSet').addEventListener('click', () => { editingSet = set.id; viewSet(set.id); window.scrollTo(0, 0); });
   }
@@ -1847,6 +1864,7 @@
           <input class="field title-input" id="setName" value="${esc(set.name)}" aria-label="Setlist name" placeholder="Setlist name">
           <div class="set-meta">
             <label class="pill-input">${icon('calendar')}<input type="date" id="setDate" value="${esc(set.date || '')}"></label>
+            <span id="singAll"></span>
             <span class="count" id="setCount"></span>
             <span class="split-btns" id="splitBtns"></span>
           </div>
@@ -1892,6 +1910,9 @@
       $('#splitBtns').innerHTML = split
         ? `${inPart('worship') && inPart('praise') ? `<button class="btn ghost" data-split="swap">${PARTS[otherPart(first)]} first</button>` : ''}<button class="btn ghost" data-split="off">Remove split</button>`
         : `<button class="btn soft" data-split="on">Split Worship / Praise</button>`;
+      const all = setSingerOf(set), people = sortedSingers();
+      $('#singAll').innerHTML = `<label class="pill-input">${icon('mic')}<select id="setSinger" aria-label="Who is singing"><option value="">${people.length ? 'Who’s singing?' : 'Singer'}</option>
+        ${all === null ? '<option value="__mix" selected disabled>Different singers</option>' : ''}${people.map((x) => `<option value="${esc(x.id)}"${x.id === all ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">Add a singer…</option></select></label>`;
       $('#setCount').textContent = `${n} song${n === 1 ? '' : 's'}`;
       const rows = set.items.map((it, i) => {
         const s = byId(it.songId);
@@ -1902,7 +1923,7 @@
         const usual = bandKey(s), k = keyInfo(usual), now = it.key || usual;
         const opts = k ? KEYS.filter((x) => keyInfo(x).minor === k.minor) : [];
         for (const x of [usual, now]) if (k && !opts.includes(x)) opts.unshift(x);
-        return `<div class="set-item" style="--h:${hueOf(s.title)}">
+        return `<div class="set-item ed" style="--h:${hueOf(s.title)}">
           <span class="num">${i + 1}</span>
           <a class="si-body" href="#/set/${enc(set.id)}/${i}"><b>${esc(s.title)}</b><small>${esc(byline(s))}${s.tempo ? ` · ${esc(s.tempo)} bpm` : ''}</small></a>
           ${k ? `<select class="si-key" data-key="${i}" aria-label="Key for this service">${opts.map((x) =>
@@ -1912,7 +1933,9 @@
             <button data-mv="${i}" data-d="-1" title="Move up" ${i === 0 && (!split || it.part === first) ? 'disabled' : ''}>${icon('up')}</button>
             <button data-mv="${i}" data-d="1" title="Move down" ${i === n - 1 && (!split || it.part !== first) ? 'disabled' : ''}>${icon('down')}</button>
             <button data-rm="${i}" title="Remove from setlist">${icon('x')}</button>
-          </div></div>`;
+          </div>
+          ${people.length ? `<div class="si-sing"><select class="si-key" data-singer-of="${i}" aria-label="Who sings this song"><option value="">No singer</option>${people.map((x) => `<option value="${esc(x.id)}"${x.id === it.singer ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${fitLine(s, it, i, false)}</div>` : ''}
+          </div>`;
       });
       $('#items').innerHTML = split
         ? [first, otherPart(first)].map((p) => {
@@ -1923,8 +1946,9 @@
         : rows.join('') || `<div class="empty" style="padding:28px 20px"><p style="margin:0">No songs yet. Add a few below.</p></div>`;
     }
     $('#items').addEventListener('click', (e) => {
-      const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]'), to = e.target.closest('[data-to]'), add = e.target.closest('[data-add]');
-      if (add) openPicker(set, drawItems, add.dataset.add);
+      const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]'), to = e.target.closest('[data-to]'), add = e.target.closest('[data-add]'), fit = e.target.closest('[data-fit]');
+      if (fit) openFit(byId(set.items[+fit.dataset.fit].songId), set, +fit.dataset.fit, () => { if (document.contains($('#items'))) drawItems(); });
+      else if (add) openPicker(set, drawItems, add.dataset.add);
       else if (to) {
         // up into the first part = its last song; down into the second = its first song
         const it = set.items[+to.dataset.to];
@@ -1945,10 +1969,15 @@
       }
     });
     $('#items').addEventListener('change', (e) => {
-      const sel = e.target.closest('[data-key]');
-      if (!sel) return;
-      set.items[+sel.dataset.key].key = sel.value;
-      save();
+      const sel = e.target.closest('[data-key]'), who = e.target.closest('[data-singer-of]');
+      if (who) { const it = set.items[+who.dataset.singerOf]; if (who.value) it.singer = who.value; else delete it.singer; }
+      else if (sel) set.items[+sel.dataset.key].key = sel.value;
+      else return;
+      save(); drawItems();
+    });
+    $('#singAll').addEventListener('change', (e) => {
+      const give = (id) => { set.singer = id; for (const it of set.items) { if (id) it.singer = id; else delete it.singer; } save(); drawItems(); };
+      if (e.target.value === '__new') { openSingerEditor(null, (x) => { if (x) give(x.id); }); drawItems(); } else give(e.target.value);
     });
     drawItems();
   }
@@ -2089,6 +2118,10 @@
  <div class="field full">YouTube link<div class="with-btn"><input name="video" inputmode="url" autocapitalize="off" value="${esc(s.video || '')}" placeholder="Paste a YouTube link (optional)"><button type="button" class="btn soft" id="ytFind" title="Search YouTube, then copy the link back here">${icon('search')}Find</button></div></div>
             <label class="field full">Info<textarea name="info" rows="2" placeholder="Feel, arrangement, capo, who leads it…">${esc(s.info)}</textarea></label>
           </div>
+          </details>
+          <details class="more-d" id="peakD"${state.openPeaks ? ' open' : ''}>
+          <summary><b>Highest notes</b><small id="peakSum"></small>${icon('down')}</summary>
+          <div id="peakBox"></div>
           </details>
         </form>
         <div class="split${prefs.edPreview === false ? ' no-pv' : ''}" id="edSplit">
@@ -2262,11 +2295,13 @@ Jesus is the answer</pre>
     });
     wireEditorExtras(f, ta, draw);
     drawMore();
+    const peaks = wirePeaks(f, ta, s.peaks);
+    if (state.openPeaks) { state.openPeaks = false; setTimeout(() => $('#peakD')?.scrollIntoView({ block: 'center' }), 50); }
     $('#helpBtn').addEventListener('click', () => { const h = $('#help'); h.open = true; h.scrollIntoView({ behavior: 'smooth' }); });
 
     const collect = () => ({
       title: f.title.value, artist: f.artist.value, featuring: f.featuring.value, key: f.key.value, playKey: f.playKey.value, tempo: f.tempo.value,
-      time: f.time.value, tags: parseTags(), video: f.video.value, info: f.info.value, chart: ta.value,
+      time: f.time.value, tags: parseTags(), video: f.video.value, info: f.info.value, chart: ta.value, peaks: peaks.get(),
     });
     const base = draft ? draft.base : JSON.stringify(collect()); // the song before any typing
     let kept = draft ? JSON.stringify(draft.song) : base;
@@ -2310,7 +2345,7 @@ Jesus is the answer</pre>
           && !(same(t, NEED_KEY) && existing && key !== existing.key)
           && !(same(t, NEED_LYRICS) && hasWords(text)) && !(same(t, NEED_BPM) && +f.tempo.value > 0)), updated: Date.now(),
         playKey: f.playKey.value && f.playKey.value !== key ? f.playKey.value : '',
-        video: f.video.value.trim(),
+        video: f.video.value.trim(), peaks: peaks.get(),
       };
       let sid;
       if (existing) { Object.assign(existing, data); sid = existing.id; }
@@ -2544,11 +2579,11 @@ Jesus is the answer</pre>
   }
 
   /* ================= recently deleted ================= */
-  const MARKS = { songs: 'songs', sets: 'sets', artists: 'artists' };
+  const MARKS = { songs: 'songs', sets: 'sets', artists: 'artists', singers: 'singers' };
   function recentlyDeletedHTML() {
     const rows = [];
-    for (const [kind, label] of [['songs', 'Song'], ['sets', 'Setlist'], ['artists', 'Artist']]) {
-      for (const t of trash[kind]) rows.push({ kind, label, t, name: kind === 'sets' ? t.item.name : kind === 'artists' ? t.item.name : t.item.title });
+    for (const [kind, label] of [['songs', 'Song'], ['sets', 'Setlist'], ['artists', 'Artist'], ['singers', 'Singer']]) {
+      for (const t of trash[kind]) rows.push({ kind, label, t, name: kind === 'songs' ? t.item.title : t.item.name });
     }
     rows.sort((x, y) => y.t.at - x.t.at);
     if (!rows.length) return '';
@@ -2566,6 +2601,7 @@ Jesus is the answer</pre>
     const item = { ...JSON.parse(JSON.stringify(t.item)), updated: Math.max(Date.now(), prior + 1) }; // newer than the delete, so the whole team gets it back
     if (kind === 'songs') { songs.push(item); saveLibrary(); ensureArtists(); }
     else if (kind === 'sets') { setlists.push(item); saveSets(); }
+    else if (kind === 'singers') { singers.push(item); saveSingers(); }
     else { delete item.derived; artists.push(item); saveArtists(); }
     renderNav();
     toast('Restored');
@@ -2589,6 +2625,7 @@ Jesus is the answer</pre>
       <header class="topbar"><div class="tb-title"><h1>Settings</h1><p class="sub">Make it yours</p></div></header>
       <div class="content narrow">
         ${sec('team', 'users', 'Team', teamSummary, teamCardHTML())}
+        ${sec('singers', 'mic', 'Singers', singers.length ? `${singers.length} singer${singers.length === 1 ? '' : 's'} · ${esc(sortedSingers().map((x) => x.name).join(', '))}` : 'Who sings, and how high', singersHTML())}
         ${sec('appearance', 'sliders', 'Appearance', `${{ auto: 'Auto', light: 'Light', dark: 'Dark' }[prefs.theme]} theme · text ${prefs.size}px`, `
           <div class="srow"><div><b>Theme</b><small>Follow your device, or choose one</small></div>
             ${seg('theme-set', prefs.theme, [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']])}</div>
@@ -2632,6 +2669,9 @@ Jesus is the answer</pre>
     $('#snd').addEventListener('click', () => { prefs.metroSound = !prefs.metroSound; savePrefs(); viewSettings(); });
     $('#restore').addEventListener('click', () => { mergeAll({ songs: STARTER_SONGS.map((s) => ({ ...s, tags: [...s.tags], updated: Date.now() })), setlists: [] }); viewSettings(); });
     bindTeamCard();
+    $('#sgAdd').addEventListener('click', () => openSingerEditor(null, viewSettings));
+    for (const b of $$('[data-singer]')) b.addEventListener('click', () => openSingerEditor(singerById(b.dataset.singer), viewSettings));
+    for (const b of $$('[data-hear-n]')) b.addEventListener('click', () => playNote(+b.dataset.hearN));
     $('#langEdit').addEventListener('click', unlockLanguage);
     $('#auditOpen')?.addEventListener('click', () => askAdminPassword('Audit', 'For the music director: see who last edited every song.', (pw) => { state.adminPw = pw; go('#/audit'); }));
     for (const b of $$('[data-restore]')) b.addEventListener('click', () => { restoreTrash(b.dataset.restore, b.dataset.id); viewSettings(); });
@@ -2652,11 +2692,322 @@ Jesus is the answer</pre>
     });
   }
 
+  /* ================= singers and highest notes ================= */
+  // A singer has the highest note they reach comfortably. A song has the highest note of each part, written down in one key
+  // (peaks.at), and those notes move with the key. Notes are counted in half steps with middle C (C4) = 60.
+  const MIX = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const FLATS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const SHARPS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const namesIn = (key) => { const k = keyInfo(key); return !k || k.semi === 0 ? MIX : k.flat ? FLATS : SHARPS; };
+  const noteName = (n, key) => namesIn(key)[n % 12] + (Math.floor(n / 12) - 1);
+  /** Half steps from one key to another, the short way round (-6 to +5). */
+  function keyShift(from, to) {
+    const a = keyInfo(from), b = keyInfo(to);
+    if (!a || !b) return 0;
+    const d = (b.semi - a.semi + 12) % 12;
+    return d > 5 ? d - 12 : d;
+  }
+  const PART_NAMES = { verse: 'Verse', pre: 'Pre-Chorus', chorus: 'Chorus', bridge: 'Bridge', refrain: 'Refrain' };
+  const NOT_SUNG = /^(intro|interlude|instrumental|turnaround|breakdown)$/;
+  const partLabel = (id) => PART_NAMES[id] || id.charAt(0).toUpperCase() + id.slice(1);
+  /** Verse 1 and Verse 2 share one highest note; so does anything else that only differs by its number. */
+  function partId(name) {
+    const k = sectionKind(name);
+    return k !== 'other' ? k : name.toLowerCase().replace(/\(.*?\)/g, '').replace(/\s*\d+\s*$/, '').trim();
+  }
+  function sungParts(chart, notes = {}) {
+    const ids = [];
+    for (const l of String(chart || '').split('\n')) {
+      const m = l.trim() && SECTION_RE.exec(l), id = m && partId(m[1] || m[2] || m[3]);
+      if (id && !NOT_SUNG.test(id) && !ids.includes(id)) ids.push(id);
+    }
+    if (!ids.length) ids.push('verse', 'chorus', 'bridge');
+    for (const id of Object.keys(notes)) if (!ids.includes(id)) ids.push(id);
+    return ids;
+  }
+  function cleanPeaks(p) {
+    if (!p || typeof p !== 'object' || !p.n || typeof p.n !== 'object' || !keyInfo(p.at)) return null;
+    const n = {};
+    for (const [id, v] of Object.entries(p.n).slice(0, 30)) if (Number.isInteger(v) && v >= 12 && v <= 119) n[String(id).slice(0, 60)] = v;
+    if (!Object.keys(n).length) return null;
+    return { at: String(p.at), n, low: (Array.isArray(p.low) ? p.low : []).map(String).filter((id) => id in n) };
+  }
+  const singerById = (id) => (id ? singers.find((x) => x.id === id) : null) || null;
+  const sortedSingers = () => [...singers].sort((a, b) => a.name.localeCompare(b.name));
+  const saveSingers = () => { writeJSON(singersKey(), singers); scheduleSync(); };
+  /** Parts sung an octave lower: what this service chose, else what the song says. */
+  const lowParts = (song, item) => (item && Array.isArray(item.low) ? item.low : (cleanPeaks(song.peaks) || { low: [] }).low);
+  /** The singer everyone in the setlist shares, '' for none, null when they differ. */
+  function setSingerOf(set) {
+    const ids = [...new Set(set.items.map((i) => (singerById(i.singer) ? i.singer : '')))];
+    return ids.length > 1 ? null : ids.length ? ids[0] : singerById(set.singer) ? set.singer : '';
+  }
+  const steps = (n) => `${n} half step${n === 1 ? '' : 's'}`;
+  const listOf = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+
+  /** The notes each part reaches in a key, highest first. null when the song has no highest notes or no key. */
+  function reachIn(song, key, low) {
+    const p = cleanPeaks(song.peaks);
+    if (!p || !keyInfo(key)) return null;
+    const d = keyShift(p.at, key);
+    return Object.entries(p.n).map(([id, v]) => ({ id, low: low.includes(id), note: v + d - (low.includes(id) ? 12 : 0) })).sort((a, b) => b.note - a.note);
+  }
+  /** Can this singer sing it in this key? */
+  function checkFit(song, key, low, singer) {
+    const parts = reachIn(song, key, low);
+    if (!parts || !singer) return null;
+    const p = cleanPeaks(song.peaks), d = keyShift(p.at, key), top = parts[0].note, over = top - singer.top;
+    // the highest key that still keeps every part inside their range
+    const best = Math.min(5, d - over), k = keyInfo(p.at);
+    const bestKey = best >= -6 ? keyFromSemi(k.semi + best, keyInfo(key).minor) : '';
+    const high = parts.filter((x) => x.note > singer.top);
+    const dropFix = high.length && high.every((x) => !x.low && x.note - 12 <= singer.top) ? high.map((x) => partLabel(x.id)) : [];
+    const who = high.length > 1 ? `${listOf(high.map((x) => partLabel(x.id)))} go too high, up to` : `${partLabel(parts[0].id)} reaches`;
+    return {
+      cls: over <= 0 ? 'ok' : over <= 2 ? 'strain' : 'high', word: over <= 0 ? 'Comfortable' : over <= 2 ? 'Will strain' : 'Too high',
+      over, bestKey, room: over <= 0 && best > d, dropFix,
+      why: over > 0 ? `${who} ${noteName(top, key)}, ${steps(over)} above their ${noteName(singer.top)}`
+        : `${partLabel(parts[0].id)} reaches ${noteName(top, key)}, ${over ? `${steps(-over)} below their ${noteName(singer.top)}` : 'right at their highest note'}`,
+      fix: over <= 0 ? '' : [bestKey && `Try ${prettyKey(bestKey)}`, dropFix.length && `${bestKey ? 'or sing' : 'Sing'} the ${listOf(dropFix)} an octave lower`].filter(Boolean).join(', ') || 'No key fits. Try another singer',
+    };
+  }
+  /** The line under a song in a setlist. */
+  function fitLine(song, item, i, named = true) {
+    const who = singerById(item.singer);
+    if (!who) return '';
+    const key = item.key || bandKey(song), f = checkFit(song, key, lowParts(song, item), who);
+    return `<span class="fit ${f ? f.cls : 'none'}" role="button" tabindex="0" data-fit="${i}">${named ? `<b>${esc(who.name)}</b> ` : ''}${f ? `<b>${f.word}</b>${f.over > 0 ? `. ${esc(f.why)}. ${esc(f.fix)}` : ''}` : keyInfo(key) ? 'Add the song’s highest notes to check' : 'The song needs a key first'}</span>`;
+  }
+  /** The line on the song page. */
+  function songFit(s, item, key) {
+    if (!keyInfo(key)) return '';
+    const low = lowParts(s, item), parts = reachIn(s, key, low), who = item && singerById(item.singer);
+    if (who) {
+      const f = checkFit(s, key, low, who);
+      return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${esc(who.name)}: ${f ? f.word : 'not checked yet'}</b><small>${f ? `${esc(f.why)}${f.fix ? `. ${esc(f.fix)}` : ''}` : 'Add the song’s highest notes'}</small></span></button>`;
+    }
+    if (!parts) return '';
+    const fits = singers.filter((x) => checkFit(s, key, low, x).over <= 0).length;
+    return `<button class="fit-card" data-act="fit">${icon('mic')}<span><b>Highest note ${noteName(parts[0].note, key)}</b><small>${partLabel(parts[0].id)}${singers.length ? ` · comfortable for ${fits} of ${singers.length} singer${singers.length === 1 ? '' : 's'}` : ' · add your singers to see who fits'}</small></span></button>`;
+  }
+
+  /** Two small lists, the note and how high, plus a button to hear it. */
+  const OCTAVES = { 2: '2 · very low', 3: '3 · below middle C', 4: '4 · middle C and up', 5: '5 · high' };
+  function notePicker(id, n, key) {
+    const names = namesIn(key), oct = n == null ? 4 : Math.floor(n / 12) - 1, octs = Object.keys(OCTAVES).map(Number);
+    if (!octs.includes(oct)) octs.push(oct);
+    return `<span class="np" data-np="${esc(id)}"><select data-n aria-label="Note"><option value="">Note</option>${names.map((x, i) => `<option value="${i}"${n != null && n % 12 === i ? ' selected' : ''}>${x}</option>`).join('')}</select>
+      <select data-o aria-label="How high"${n == null ? ' disabled' : ''}>${octs.sort((a, b) => a - b).map((o) => `<option value="${o}"${o === oct ? ' selected' : ''}>${OCTAVES[o] || o}</option>`).join('')}</select>
+      <button type="button" class="btn ghost icon-only" data-hear title="Hear this note" aria-label="Hear this note"${n == null ? ' disabled' : ''}>${icon('volume')}</button></span>`;
+  }
+  function readPicker(np) {
+    const n = $('[data-n]', np).value;
+    $('[data-o]', np).disabled = $('[data-hear]', np).disabled = n === '';
+    return n === '' ? null : (+$('[data-o]', np).value + 1) * 12 + +n;
+  }
+  let toneCtx = null;
+  function playNote(n) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || n == null) return;
+    toneCtx = toneCtx || new AC();
+    toneCtx.resume();
+    const t = toneCtx.currentTime + 0.02, hz = 440 * 2 ** ((n - 69) / 12);
+    [[1, 0.32], [2, 0.12], [3, 0.05]].forEach(([m, v]) => {
+      const o = toneCtx.createOscillator(), g = toneCtx.createGain();
+      o.frequency.value = hz * m;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(v, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      o.connect(g).connect(toneCtx.destination);
+      o.start(t); o.stop(t + 1.5);
+    });
+  }
+
+  function openSingerEditor(a, done) {
+    let top = a ? a.top : null;
+    const d = modal(`
+      <h2>${a ? 'Edit singer' : 'Add a singer'}</h2>
+      <div class="fields one"><label class="field">Name<input id="sgName" maxlength="80" value="${esc(a ? a.name : '')}" placeholder="e.g. Grace" autocomplete="off"></label>
+        <div class="field">Highest comfortable note${notePicker('top', top)}</div></div>
+      <p class="fine">The highest note they sing easily, before they strain or go into falsetto. C4 is middle C on the piano, and F4 is the F just above it. Tap the speaker to hear the note.</p>
+      <div class="row" style="justify-content:space-between">${a ? '<button type="button" class="btn danger" id="sgDel">Delete</button>' : '<span></span>'}
+        <span style="display:flex;gap:8px"><form method="dialog"><button class="btn ghost">Cancel</button></form><button type="button" class="btn primary" id="sgSave">Save</button></span></div>`);
+    const np = $('.np', d);
+    np.addEventListener('change', () => { top = readPicker(np); playNote(top); });
+    $('[data-hear]', np).addEventListener('click', () => playNote(top));
+    $('#sgDel', d)?.addEventListener('click', () => {
+      if (!confirm(`Delete ${a.name} from your singers?`)) return;
+      trashPut('singers', a);
+      singers = singers.filter((x) => x !== a);
+      saveSingers(); d.close(); toast('Singer deleted. You can bring them back in Settings → Recently deleted.'); done?.(null);
+    });
+    $('#sgSave', d).addEventListener('click', () => {
+      const name = $('#sgName', d).value.trim().replace(/\s+/g, ' ');
+      if (!name) { $('#sgName', d).focus(); toast('Give the singer a name'); return; }
+      if (singers.some((x) => x !== a && normName(x.name) === normName(name))) { toast(`${name} is already in your singers`); return; }
+      if (top == null) { toast('Pick their highest comfortable note'); return; }
+      const out = a || { id: uid() };
+      Object.assign(out, { name, top, updated: Date.now() });
+      if (!a) singers.push(out);
+      saveSingers(); d.close(); toast('Singer saved'); done?.(out);
+    });
+  }
+
+  function singersHTML() {
+    return `${team && (sync.noSingers || sync.noPeaks) ? '<p class="warn">Singers and highest notes are only on this device for now. Your team’s database needs its one-time update before they are shared.</p>' : ''}
+      ${sortedSingers().map((x) => `<div class="srow"><div><b>${esc(x.name)}</b><small>Comfortable up to ${noteName(x.top)}</small></div>
+        <span class="sg-acts"><button class="btn ghost icon-only" data-hear-n="${x.top}" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button><button class="btn soft" data-singer="${esc(x.id)}">Edit</button></span></div>`).join('')}
+      <div class="srow"><div><small>${singers.length ? 'Pick who is singing in a setlist, and each song shows if it fits them.' : 'Add the people who sing at your church and the highest note each one sings comfortably.'}</small></div>
+        <button class="btn${singers.length ? '' : ' primary'}" id="sgAdd">${icon('plus')}Add singer</button></div>`;
+  }
+
+  /** The highest notes of a song, in the editor. Returns { get, draw }. */
+  function wirePeaks(f, ta, start) {
+    const box = $('#peakBox'), sum = $('#peakSum');
+    let p = cleanPeaks(start) || { at: '', n: {}, low: [] };
+    const key = () => f.playKey.value || f.key.value;
+    const now = (id) => (p.n[id] == null ? null : p.n[id] + keyShift(p.at, key()));
+    const drawSum = () => {
+      sum.textContent = keyInfo(key()) && Object.keys(p.n).length
+        ? sungParts(ta.value, p.n).filter((id) => p.n[id] != null).map((id) => `${partLabel(id)} ${noteName(now(id), key())}`).join(' · ') : 'To see which singers and keys fit';
+    };
+    const draw = () => {
+      drawSum();
+      if (!keyInfo(key())) { box.innerHTML = '<p class="sub">Pick the song’s key first. The notes move with it.</p>'; return; }
+      box.innerHTML = `<p class="sub">The highest note sung in each part, <b>in ${esc(prettyKey(key()))}</b>. Change the key and these move with it. C4 is middle C.</p>
+        ${sungParts(ta.value, p.n).map((id) => `<div class="pk-row"><b>${esc(partLabel(id))}</b>${notePicker(id, now(id), key())}
+          <button type="button" class="chip${p.low.includes(id) ? ' on' : ''}" data-low="${esc(id)}" aria-pressed="${p.low.includes(id)}"${p.n[id] == null ? ' hidden' : ''}>Sing an octave lower</button></div>`).join('')}`;
+    };
+    box.addEventListener('change', (e) => {
+      const np = e.target.closest('.np');
+      if (!np) return;
+      const id = np.dataset.np, n = readPicker(np);
+      if (!Object.keys(p.n).length) p.at = key();
+      if (n == null) { delete p.n[id]; p.low = p.low.filter((x) => x !== id); } else { p.n[id] = n - keyShift(p.at, key()); playNote(n); }
+      const chip = np.parentNode.querySelector('[data-low]');
+      chip.hidden = n == null; if (n == null) chip.classList.remove('on');
+      drawSum();
+    });
+    box.addEventListener('click', (e) => {
+      const low = e.target.closest('[data-low]'), hear = e.target.closest('[data-hear]');
+      if (hear) playNote(readPicker(hear.closest('.np')));
+      if (!low) return;
+      const id = low.dataset.low, on = !p.low.includes(id);
+      p.low = on ? [...p.low, id] : p.low.filter((x) => x !== id);
+      low.classList.toggle('on', on); low.setAttribute('aria-pressed', on);
+    });
+    f.key.addEventListener('change', draw);
+    f.playKey.addEventListener('change', draw);
+    $('#peakD').addEventListener('toggle', draw);
+    ta.addEventListener('change', draw);
+    draw();
+    return { get: () => cleanPeaks(p) };
+  }
+
+  /** Who can sing this, in which key, with which parts an octave lower. In a setlist the choices are saved for that service. */
+  function openFit(song, set, i, done) {
+    const item = () => { const it = set && (setById(set.id) || set).items[i]; return it && it.songId === song.id ? it : null; };
+    let key = (item() && item().key) || bandKey(song), low = [...lowParts(song, item())];
+    const usual = bandKey(song), d = modal('<div class="fit-in"></div>', 'sheet fit-sheet');
+    const save = () => { const st = setById(set.id); st.updated = Date.now(); saveSets(); };
+    const draw = () => {
+      const parts = reachIn(song, key, low), it = item(), k = keyInfo(key), order = sungParts(song.chart, (cleanPeaks(song.peaks) || { n: {} }).n);
+      const opts = k ? KEY_BY_SEMI.map((x) => x + (k.minor ? 'm' : '')) : [];
+      if (k && !opts.includes(key)) opts.unshift(key);
+      $('.fit-in', d).innerHTML = `<div class="vs-h"><h2>Who can sing it?</h2><form method="dialog"><button class="btn primary">Done</button></form></div>
+        <p>${esc(song.title)}${it ? ` in “${esc(set.name)}”. Your choices are saved for this setlist.` : '. Try keys and parts here. Nothing is saved.'}</p>
+        ${!k ? '<p>This song needs a key first.</p>' : `<div class="vs-row"><span>Key</span><select class="pill-select" id="fitKey" aria-label="Key">${opts.map((x) => `<option value="${esc(x)}"${x === key ? ' selected' : ''}>${esc(prettyKey(x))}${x === usual ? ' (usual)' : ''}</option>`).join('')}</select></div>`}
+        ${parts ? [...parts].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((x) => `<div class="vs-row"><span>${esc(partLabel(x.id))} <b class="fit-n">${noteName(x.note, key)}</b></span><button class="chip${x.low ? ' on' : ''}" data-flow="${esc(x.id)}" aria-pressed="${x.low}">Octave lower</button></div>`).join('') : ''}
+        ${parts ? '' : `<p><a class="btn soft" href="#/e/${enc(song.id)}" data-peaks>${icon('edit')}Add the song’s highest notes</a></p>`}
+        <div class="fit-list">${sortedSingers().map((x) => {
+          const c = checkFit(song, key, low, x), on = it && it.singer === x.id;
+          return `<div class="fit-row${on ? ' on' : ''}"><div><b>${esc(x.name)}</b> <small>up to ${noteName(x.top)}</small>${c ? `<span class="fit ${c.cls}"><b>${c.word}</b> ${esc(c.why)}${c.room ? `. Can go up to ${esc(prettyKey(c.bestKey))}` : ''}${c.fix ? `. ${esc(c.fix)}` : ''}</span>` : ''}</div>
+            ${c && c.over > 0 && c.bestKey ? `<button class="btn soft" data-usekey="${esc(c.bestKey)}">${it ? 'Use' : 'Try'} ${esc(prettyKey(c.bestKey))}</button>` : ''}
+            ${it ? `<button class="btn ${on ? 'primary' : 'ghost'}" data-sing="${esc(x.id)}" aria-pressed="${!!on}">${on ? 'Singing' : 'Choose'}</button>` : ''}</div>`;
+        }).join('')}</div>
+        <button class="btn ghost" data-addsinger>${icon('plus')}Add a singer</button>`;
+    };
+    const setKeyTo = (x) => { key = x; if (item()) { item().key = x === usual ? '' : x; save(); } draw(); };
+    d.addEventListener('change', (e) => { if (e.target.id === 'fitKey') setKeyTo(e.target.value); });
+    d.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-flow],[data-usekey],[data-sing],[data-addsinger],[data-peaks]');
+      if (!b) return;
+      if (b.dataset.usekey) setKeyTo(b.dataset.usekey);
+      else if (b.dataset.flow) {
+        const id = b.dataset.flow;
+        low = low.includes(id) ? low.filter((x) => x !== id) : [...low, id];
+        if (item()) { item().low = low; save(); }
+        draw();
+      } else if (b.dataset.sing) {
+        if (!item()) return;
+        if (item().singer === b.dataset.sing) delete item().singer; else item().singer = b.dataset.sing;
+        save(); draw();
+      } else if ('peaks' in b.dataset) { state.openPeaks = true; d.close(); }
+      else openSingerEditor(null, draw);
+    });
+    d.addEventListener('close', () => { if (done) done(); else refreshView(); });
+    draw();
+  }
+
+  /** Merge singers from the team into this device (newest edit wins). */
+  const singerToRow = (x) => ({ team_id: team.id, id: x.id, name: x.name.slice(0, 80), top: x.top, updated: x.updated || 0, deleted: false });
+  function applyRemoteSingers(rows) {
+    let changed = false;
+    for (const r of rows) {
+      const u = Number(r.updated) || 0, mine = singerById(r.id), t = trashFind('singers', r.id), local = { id: r.id, name: r.name, top: Number(r.top), updated: u };
+      if (mine && u < (mine.updated || 0)) continue; // ours is newer: it will be sent
+      if (r.deleted) {
+        if (mine) { trashPut('singers', mine, true, u); singers = singers.filter((x) => x !== mine); changed = true; }
+      } else if (!mine) {
+        if (t && !t.sent && u <= (t.at || 0)) continue; // deleted here, not sent yet
+        if (t) trashTake('singers', r.id);
+        singers.push(local); changed = true;
+      } else if (u > (mine.updated || 0)) { Object.assign(mine, local); changed = true; }
+      synced.singers[r.id] = { u, d: !!r.deleted };
+    }
+    if (changed) writeJSON(singersKey(), singers);
+    writeJSON(syncedKey(), synced);
+    return changed;
+  }
+  const missingSingers = (err) => /singers|schema cache|relation/i.test((err && err.message) || '');
+  async function pullSingers() {
+    if (!team || !sync.client) return;
+    try {
+      const changed = applyRemoteSingers(await fetchAll('singers'));
+      sync.noSingers = false;
+      if (changed) refreshView();
+      if (sync.singChannel) sync.client.removeChannel(sync.singChannel);
+      sync.singChannel = sync.client.channel('team-sing-' + team.id)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'singers', filter: `team_id=eq.${team.id}` }, (p) => { if (p.new && p.new.id && applyRemoteSingers([p.new])) refreshView(); })
+        .subscribe();
+    } catch (err) { if (missingSingers(err)) sync.noSingers = true; } // database not updated yet: singers stay on this device
+  }
+  async function pushSingers() {
+    if (!team || !sync.client || sync.noSingers || !sync.pulled) return;
+    const rows = singers.filter((x) => { const m = synced.singers[x.id]; return !m || m.d || (x.updated || 0) > m.u; }).map(singerToRow);
+    for (const t of trash.singers) if (!t.sent) rows.push({ ...singerToRow(t.item), updated: Math.max(t.at, ((synced.singers[t.item.id] || {}).u || 0) + 1), deleted: true });
+    if (!rows.length) return;
+    const { error } = await sync.client.from('singers').upsert(rows, { onConflict: 'team_id,id' });
+    if (error) { if (missingSingers(error)) { sync.noSingers = true; return; } throw error; }
+    for (const r of rows) { synced.singers[r.id] = { u: r.updated, d: r.deleted }; if (r.deleted) { const t = trashFind('singers', r.id); if (t) t.sent = true; } }
+    saveTrash(); writeJSON(syncedKey(), synced);
+  }
+  /** Once per team: send highest notes that were saved before the database had room for them. */
+  async function backfillPeaks() {
+    const { error } = await sync.client.from('songs').select('peaks').eq('team_id', team.id).limit(1);
+    if (error) { if (/peaks/.test(error.message)) sync.noPeaks = true; return; }
+    sync.noPeaks = false;
+    if (readJSON(spaceKey('peaks-backfill'), false)) return;
+    const rows = songs.filter((x) => cleanPeaks(x.peaks)).map(songToRow);
+    if (rows.length && (await sync.client.from('songs').upsert(rows, { onConflict: 'team_id,id' })).error) return;
+    writeJSON(spaceKey('peaks-backfill'), true);
+  }
+
   /* ================= sharing ================= */
   const APP_ID = 'stobite-chords';
   const cleanSong = (s) => ({
     id: s.id, title: s.title, artist: s.artist || '', key: s.key || '', tempo: s.tempo || '', time: s.time || '',
-    info: s.info || '', tags: s.tags || [], chart: s.chart || '', updated: s.updated || 0, playKey: s.playKey || '', video: s.video || '', featuring: s.featuring || '',
+    info: s.info || '', tags: s.tags || [], chart: s.chart || '', updated: s.updated || 0, playKey: s.playKey || '', video: s.video || '', featuring: s.featuring || '', ...(cleanPeaks(s.peaks) ? { peaks: cleanPeaks(s.peaks) } : {}),
   });
   const cleanSet = (s) => ({ id: s.id, name: s.name, date: s.date || '', notes: s.notes || '', items: s.items.map(cleanItem), updated: s.updated || 0 });
   const cleanArtist = (a) => ({ id: a.id, name: a.name, photo: a.photo || '', src: a.src || '', updated: a.updated || 0 });
@@ -2783,6 +3134,7 @@ Jesus is the answer</pre>
       playKey: String(s.playKey || '').slice(0, 8),
       video: String(s.video || '').slice(0, 300),
       updated: Number(s.updated) || 0,
+      peaks: cleanPeaks(s.peaks),
     }));
     const outSets = (Array.isArray(obj?.setlists) ? obj.setlists : [])
       .filter((s) => s && typeof s.name === 'string' && Array.isArray(s.items))
@@ -2814,7 +3166,7 @@ Jesus is the answer</pre>
       if (!mine) {
         if (songs.some((x) => sameSong(x, s))) { skipped++; continue; }
         songs.push(s); added++;
-      } else if (sameSong(mine, s) || (s.updated || 0) <= (mine.updated || 0)) skipped++;
+      } else if ((sameSong(mine, s) && JSON.stringify(cleanPeaks(mine.peaks)) === JSON.stringify(cleanPeaks(s.peaks))) || (s.updated || 0) <= (mine.updated || 0)) skipped++;
       else { Object.assign(mine, s); updated++; }
     }
     for (const st of data.setlists) {
@@ -2937,12 +3289,14 @@ Jesus is the answer</pre>
     ...(sync.noPlayKey ? {} : { play_key: (s.playKey || '').slice(0, 8) }),
     ...(sync.noVideo ? {} : { video: (s.video || '').slice(0, 300) }),
     ...(sync.noFeaturing ? {} : { featuring: (s.featuring || '').slice(0, 200) }),
+    ...(sync.noPeaks ? {} : { peaks: cleanPeaks(s.peaks) }),
   });
   const rowToSong = (r) => ({
     id: r.id, title: r.title, artist: r.artist, key: r.key, tempo: r.tempo ?? '', time: r.time, info: r.info, tags: r.tags || [], chart: r.chart, updated: Number(r.updated) || 0,
     playKey: r.play_key ?? (byId(r.id) || {}).playKey ?? '',
     video: r.video ?? (byId(r.id) || {}).video ?? '',
     featuring: r.featuring ?? (byId(r.id) || {}).featuring ?? '',
+    peaks: cleanPeaks(r.peaks) || (readJSON(spaceKey('peaks-backfill'), false) ? null : cleanPeaks((byId(r.id) || {}).peaks)), // until ours have been sent once, an empty one doesn't wipe them
   });
   const setToRow = (st) => ({
     team_id: team.id, id: st.id, name: (st.name || '').slice(0, 200), date: (st.date || '').slice(0, 10), notes: st.notes || '',
@@ -3090,10 +3444,10 @@ Jesus is the answer</pre>
           for (let i = 0; i < rows.length; i += 200) {
             let chunk = rows.slice(i, i + 200);
             let { error } = await sync.client.from(table).upsert(chunk, { onConflict: 'team_id,id' });
-            for (let tries = 0; error && table === 'songs' && tries < 3; tries++) {
+            for (let tries = 0; error && table === 'songs' && tries < 4; tries++) {
               // The database may not have the newest optional columns yet: sync everything else.
-              if (/play_key/.test(error.message)) sync.noPlayKey = true; else if (/video/.test(error.message)) sync.noVideo = true; else if (/featuring/.test(error.message)) sync.noFeaturing = true; else break;
-              chunk = chunk.map(({ play_key, video, featuring, ...rest }) => ({ ...rest, ...(sync.noPlayKey ? {} : { play_key }), ...(sync.noVideo ? {} : { video }), ...(sync.noFeaturing ? {} : { featuring }) }));
+              if (/play_key/.test(error.message)) sync.noPlayKey = true; else if (/video/.test(error.message)) sync.noVideo = true; else if (/featuring/.test(error.message)) sync.noFeaturing = true; else if (/peaks/.test(error.message)) sync.noPeaks = true; else break;
+              chunk = chunk.map(({ play_key, video, featuring, peaks, ...rest }) => ({ ...rest, ...(sync.noPlayKey ? {} : { play_key }), ...(sync.noVideo ? {} : { video }), ...(sync.noFeaturing ? {} : { featuring }), ...(sync.noPeaks ? {} : { peaks }) }));
               ({ error } = await sync.client.from(table).upsert(chunk, { onConflict: 'team_id,id' }));
             }
             if (error) throw error;
@@ -3107,6 +3461,7 @@ Jesus is the answer</pre>
         writeJSON(syncedKey(), synced);
       } while (sync.again);
       await pushArtists();
+      await pushSingers();
       setSync('synced');
     } catch (err) {
       setSync(navigator.onLine ? 'error' : 'offline', err.message || String(err));
@@ -3188,6 +3543,8 @@ Jesus is the answer</pre>
       writeJSON(TEAM_KEY, team);
       await pullAll();
       await pullArtists();
+      await pullSingers();
+      await backfillPeaks();
       await backfillPlayKeys();
       subscribe();
       loadMembers();
@@ -3206,7 +3563,7 @@ Jesus is the answer</pre>
     const withKey = songs.filter((x) => x.playKey);
     if (withKey.length) {
       const { error } = await sync.client.from('songs').upsert(withKey.map(songToRow), { onConflict: 'team_id,id' });
-      if (error) { if (/play_key/.test(error.message)) sync.noPlayKey = true; else if (/video/.test(error.message)) sync.noVideo = true; else if (/featuring/.test(error.message)) sync.noFeaturing = true; return; }
+      if (error) { if (/play_key/.test(error.message)) sync.noPlayKey = true; else if (/video/.test(error.message)) sync.noVideo = true; else if (/featuring/.test(error.message)) sync.noFeaturing = true; else if (/peaks/.test(error.message)) sync.noPeaks = true; return; }
     }
     writeJSON(flag, true);
   }
@@ -3231,10 +3588,11 @@ Jesus is the answer</pre>
   document.addEventListener('focusout', () => { if (sync.pendingRefresh) { sync.pendingRefresh = false; setTimeout(refreshView, 50); } });
 
   /** Switch this device into a team's library (or back to personal when t is null). */
-  function enterTeam(t, startingSongs, startingSets, startingArtists) {
+  function enterTeam(t, startingSongs, startingSets, startingArtists, startingSingers) {
     if (sync.channel && sync.client) { sync.client.removeChannel(sync.channel); sync.channel = null; }
     if (sync.artChannel && sync.client) { sync.client.removeChannel(sync.artChannel); sync.artChannel = null; }
-    sync.noArtists = false;
+    if (sync.singChannel && sync.client) { sync.client.removeChannel(sync.singChannel); sync.singChannel = null; }
+    sync.noArtists = sync.noSingers = sync.noPeaks = false;
     sync.pulled = false;
     team = t;
     if (team) {
@@ -3242,6 +3600,7 @@ Jesus is the answer</pre>
       if (startingSongs) writeJSON(libKey(), startingSongs);
       if (startingSets) writeJSON(setKey(), startingSets);
       if (startingArtists) writeJSON(artistsKey(), startingArtists);
+      if (startingSingers) writeJSON(singersKey(), startingSingers);
     } else {
       try { localStorage.removeItem(TEAM_KEY); } catch { /* ignore */ }
     }
@@ -3277,7 +3636,7 @@ Jesus is the answer</pre>
         if (error) throw error;
         prefs.myName = me; savePrefs();
         const copy = $('#tCopy', d).checked;
-        enterTeam({ id: data.id, name: data.name, code: data.join_code, role: 'leader', myName: me }, copy ? copyOf(songs) : [], copy ? copyOf(setlists) : [], copy ? copyOf(artists) : []);
+        enterTeam({ id: data.id, name: data.name, code: data.join_code, role: 'leader', myName: me }, copy ? copyOf(songs) : [], copy ? copyOf(setlists) : [], copy ? copyOf(artists) : [], copy ? copyOf(singers) : []);
         d.close();
         toast(`Team “${data.name}” created`);
         go('#/settings');
@@ -3334,13 +3693,17 @@ Jesus is the answer</pre>
     d.addEventListener('click', async (e) => {
       const x = e.target.closest('[data-x]')?.dataset.x;
       if (!x) return;
-      const teamSongs = copyOf(songs), teamSets = copyOf(setlists), old = team;
+      const teamSongs = copyOf(songs), teamSets = copyOf(setlists), teamSingers = copyOf(singers), old = team;
       try {
         if (sync.client && sync.userId) await sync.client.from('team_members').delete().eq('team_id', old.id).eq('user_id', sync.userId);
       } catch { /* offline: leaving locally is still fine */ }
-      for (const k of ['songs', 'setlists', 'artists', 'trash', 'synced', 'drafts']) { try { localStorage.removeItem(`stobite-chords:team:${old.id}:${k}`); } catch { /* ignore */ } }
+      for (const k of ['songs', 'setlists', 'artists', 'singers', 'peaks-backfill', 'trash', 'synced', 'drafts']) { try { localStorage.removeItem(`stobite-chords:team:${old.id}:${k}`); } catch { /* ignore */ } }
       enterTeam(null);
-      if (x === 'keep') mergeAll({ songs: teamSongs, setlists: teamSets });
+      if (x === 'keep') {
+        for (const g of teamSingers) if (!singerById(g.id)) singers.push(g);
+        saveSingers();
+        mergeAll({ songs: teamSongs, setlists: teamSets });
+      }
       d.close();
       toast(`You left ${old.name}`);
       viewSettings();
@@ -3596,6 +3959,7 @@ Jesus is the answer</pre>
     if (cur.deleted && !older.deleted) return 'Deleted';
     if (!cur.deleted && older.deleted) return 'Restored';
     const out = CHANGE_FIELDS.filter(([k]) => String(cur[k] ?? '') !== String(older[k] ?? '')).map(([, label]) => label);
+    if (JSON.stringify(cur.peaks || null) !== JSON.stringify(older.peaks || null)) out.push('highest notes');
     if (JSON.stringify(cur.tags || []) !== JSON.stringify(older.tags || [])) out.push('tags');
     if ((cur.chart || '') !== (older.chart || '')) {
       const a = new Set((older.chart || '').split('\n')), b = new Set((cur.chart || '').split('\n'));
@@ -3630,7 +3994,7 @@ Jesus is the answer</pre>
       if (!b) return;
       const picked = list[+b.dataset.v], v = picked.data, mine = byId(row.song_id);
       const prior = Math.max(Number(list[0].at) || 0, mine ? mine.updated || 0 : 0, ((synced.songs[row.song_id] || {}).u) || 0);
-      const song = { id: row.song_id, title: v.title, artist: v.artist || '', key: v.key || '', tempo: v.tempo ?? '', time: v.time || '', info: v.info || '', tags: v.tags || [], chart: v.chart || '', playKey: v.play_key || '', video: v.video || '', featuring: v.featuring || '', updated: Math.max(Date.now(), prior + 1) };
+      const song = { id: row.song_id, title: v.title, artist: v.artist || '', key: v.key || '', tempo: v.tempo ?? '', time: v.time || '', info: v.info || '', tags: v.tags || [], chart: v.chart || '', playKey: v.play_key || '', video: v.video || '', featuring: v.featuring || '', peaks: cleanPeaks(v.peaks), updated: Math.max(Date.now(), prior + 1) };
       if (mine) Object.assign(mine, song);
       else { trashTake('songs', row.song_id); songs.push(song); }
       saveLibrary(); ensureArtists(); renderNav();

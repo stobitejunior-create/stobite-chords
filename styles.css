@@ -1081,3 +1081,33 @@ dialog.tag-songs .field { margin-bottom: 16px; }
   .sel-acts .btn { flex: 1 1 auto; justify-content: center; padding-inline: 10px; }
   .song-grid.selecting { padding-bottom: 110px; }
 }
+
+/* ============ singers and highest notes ============ */
+.fit { display: block; margin-top: 3px; font-size: 13px; line-height: 1.35; font-weight: 600; color: var(--muted); white-space: normal; cursor: pointer; }
+.fit b { display: inline; font-size: inherit; font-weight: 800; white-space: normal; color: inherit; }
+.fit.ok, .fit-card.ok b { color: #15803d; } .fit.strain, .fit-card.strain b { color: #b45309; } .fit.high, .fit-card.high b { color: var(--danger); }
+:root[data-theme="dark"] :is(.fit.ok, .fit-card.ok b) { color: #4ade80; } :root[data-theme="dark"] :is(.fit.strain, .fit-card.strain b) { color: #fbbf24; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.fit.ok, .fit-card.ok b) { color: #4ade80; } :root:not([data-theme="light"]) :is(.fit.strain, .fit-card.strain b) { color: #fbbf24; } }
+.fit-card { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; }
+.fit-card .ic { width: 18px; height: 18px; flex: none; color: var(--primary); }
+.fit-card b, .fit-card small { display: block; font-size: 14px; } .fit-card small { font-size: 13px; color: var(--muted); }
+body.stage .fit-card { display: none; }
+@media print { .fit-card { display: none; } }
+.set-item.ed { flex-wrap: wrap; }
+.si-sing { flex-basis: 100%; display: flex; align-items: center; gap: 10px; padding-left: 46px; }
+.si-sing .si-key { margin: 0; flex: none; max-width: 45%; color: var(--text); }
+.si-sing .fit { flex: 1; min-width: 0; margin: 0; }
+.pill-input select { border: 0; background: transparent; font-weight: 700; padding: 6px 4px; outline: none; max-width: 190px; color: var(--text); }
+.np { display: flex; align-items: center; gap: 6px; }
+.np select { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); padding: 0 8px; font-weight: 700; min-width: 0; }
+.np [data-n] { flex: none; width: 78px; } .np [data-o] { flex: 1; } .np :disabled { opacity: .4; }
+.pk-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+#peakBox .sub { margin: 4px 0 10px; }
+.pk-row > b { width: 96px; font-size: 14.5px; } .pk-row .np { flex: 1 1 250px; max-width: 360px; }
+.sg-acts { display: flex; gap: 6px; }
+.fit-n { color: var(--text); font-size: 16px; margin-left: 4px; }
+.fit-list { margin: 10px 0; border-top: 1px solid var(--line); }
+.fit-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fit-row > div { flex: 1; min-width: 0; } .fit-row small { color: var(--muted); } .fit-row .btn { flex: none; min-height: 38px; padding: 6px 12px; font-size: 13.5px; }
+.fit-row .fit { cursor: default; }
+@media (max-width: 520px) { .si-sing { flex-wrap: wrap; gap: 4px 10px; } .si-sing .si-key { max-width: 100%; } .si-sing .fit { flex: 1 0 100%; } }
