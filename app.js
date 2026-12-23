@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 77; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 78; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -2960,9 +2960,10 @@ Jesus is the answer</pre>
   }
 
   /* ================= singing practice ================= */
-  // Big words, a soft piano under every chord, and the key that suits whoever is singing. Tap the chords yourself,
-  // or press Play and they follow the song's BPM, each chord lasting as many beats as it was given.
-  // What people decide here travels with the song: peaks.keys (singer -> their key) and peaks.beats (how long chords last).
+  // Big words, a soft piano under every chord, and the key that suits whoever is singing. Singers tap through the chords
+  // themselves: Next, Previous, any chord, or any row to carry on from there.
+  // The key each singer saves travels with the song (peaks.keys). peaks.beats is chord timing from version 77's Play button,
+  // which was taken out for now; it is kept with the song so nothing people taught it is lost.
   let audio = null; // { ctx, out, live }
   function soundOn() {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -3020,18 +3021,6 @@ Jesus is the answer</pre>
       audio.live.push({ src, g });
     });
   }
-  /** The beat: a low, round "tok" that is easy on the ear. */
-  function softBeat(t, first) {
-    const { ctx, out } = audio, o = ctx.createOscillator(), g = ctx.createGain(), f = first ? 620 : 465;
-    o.frequency.setValueAtTime(f * 1.15, t);
-    o.frequency.exponentialRampToValueAtTime(f, t + 0.03);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(first ? 0.2 : 0.12, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
-    o.connect(g).connect(out);
-    o.start(t); o.stop(t + 0.15);
-  }
-
   const sameKey = (a, b) => { const x = keyInfo(a), y = keyInfo(b); return !!x && !!y && x.semi === y.semi; };
   /** The key this singer settled on while practising, if they saved one. */
   const savedKey = (song, id) => { const p = cleanPeaks(song.peaks); return (p && p.keys && p.keys[id]) || ''; };
@@ -3046,7 +3035,7 @@ Jesus is the answer</pre>
   let sing = null;
   function leaveSing() {
     if (!sing) return;
-    singPause(true);
+    if (audio) hush(audio.ctx.currentTime);
     sing = null;
     try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* only newer iPhones */ }
   }
@@ -3057,7 +3046,7 @@ Jesus is the answer</pre>
     pushRecent(s.id);
     const usual = songKeyInContext(s);
     const who = singerById(prefs.singer) || singerById(item && item.singer);
-    sing = { s, item, usual, who, key: usual, bpm: Math.min(260, Math.max(30, Number(s.tempo) || 80)), bar: beatsFor(s.time), at: -1, playing: false, rec: null, timers: new Set() };
+    sing = { s, item, usual, who, key: usual, at: -1 };
     sing.key = startKey();
     document.title = `Sing ${s.title} · Stobite Chords`;
     const back = set ? `#/set/${enc(set.id)}/${r.index}` : '#/s/' + enc(s.id);
@@ -3084,8 +3073,7 @@ Jesus is the answer</pre>
     const { s, key } = sing, box = $('#chart');
     box.innerHTML = renderChart(s.chart, { mode: prefs.mode, part: 'keys', songKey: s.key, viewKey: key }) || '<p class="sub">This song has no lyrics yet.</p>';
     sing.els = $$('.ch', box);
-    sing.toks = sing.els.map((el) => el.dataset.ch);
-    sing.notes = sing.toks.map((t) => voicing(spellChord(t, s.key, key)));
+    sing.notes = sing.els.map((el) => voicing(spellChord(el.dataset.ch, s.key, key)));
     // the order they are played in: a line marked x2 is played twice
     sing.order = [];
     let i = 0;
@@ -3103,24 +3091,6 @@ Jesus is the answer</pre>
     const warm = () => { if (sing !== mine || !need.length) return; pianoNote(need.pop()); setTimeout(warm, 15); };
     setTimeout(warm, 300);
   }
-  /** How many beats a chord lasts: its own number, or the song's usual. A quick run (1-2-3) shares one chord's time. */
-  function beatsAt(i) {
-    const p = cleanPeaks(sing.s.peaks), b = p && p.beats, all = (b && b.all) || sing.bar;
-    if (b && b.b && b.sig === sing.toks.join(' ') && b.b[i]) return b.b[i];
-    const run = sing.els[i].closest('.run');
-    return run ? Math.max(0.5, Math.round((all / run.querySelectorAll('.ch').length) * 2) / 2) : all;
-  }
-  /** Change the song's chord lengths. The numbers belong to these chords in this order, so they are dropped if the chords change. */
-  function saveBeats(change) {
-    const sig = sing.toks.join(' ');
-    saveExtra(sing.s, (p) => {
-      const b = p.beats && p.beats.sig === sig ? p.beats : { all: (p.beats && p.beats.all) || sing.bar, sig, b: [] };
-      while (b.b.length < sing.toks.length) b.b.push(0);
-      change(b);
-      p.beats = b;
-    });
-  }
-
   function singTip() {
     const { s, item, usual, who, key } = sing, low = lowParts(s, item), people = sortedSingers();
     const f = who && checkFit(s, usual, low, who), now = who && checkFit(s, key, low, who), saved = who ? savedKey(s, who.id) : '';
@@ -3145,19 +3115,15 @@ Jesus is the answer</pre>
       </div></div>`;
   }
   function singBar() {
-    const { key, usual, bpm, playing, rec, order, at } = sing, on = prefs.singBeat !== false, d = keyInfo(key) ? keyShift(usual, key) : 0;
+    const { key, usual, order, at } = sing, d = keyInfo(key) ? keyShift(usual, key) : 0, off = keyInfo(key) ? '' : ' disabled';
     $('#singBar').innerHTML = `
       <div class="sb-row">
-        <div class="sb-step"><button data-s="key-" aria-label="Lower key"${keyInfo(key) ? '' : ' disabled'}>−</button><span><small>${d ? `${Math.abs(d)} ${d < 0 ? 'lower' : 'higher'}` : 'Key'}</small><b>${esc(prettyKey(key) || 'C')}</b></span><button data-s="key+" aria-label="Higher key"${keyInfo(key) ? '' : ' disabled'}>+</button></div>
-        <div class="sb-step"><button data-s="bpm-" aria-label="Slower">−</button><span><small>BPM</small><b>${bpm}</b></span><button data-s="bpm+" aria-label="Faster">+</button></div>
-        <button class="sb-b${on ? ' on' : ''}" data-s="beat" aria-pressed="${on}" title="Beat sound" aria-label="Beat sound">${icon('metro')}</button>
-        <button class="sb-b" data-s="timing" title="How long each chord lasts" aria-label="Chord timing">${icon('sliders')}</button>
+        <div class="sb-step"><button data-s="key-" aria-label="Lower key"${off}>−</button><span><small>${d ? `${Math.abs(d)} ${d < 0 ? 'lower' : 'higher'}` : 'Key'}</small><b>${esc(prettyKey(key) || 'C')}</b></span><button data-s="key+" aria-label="Higher key"${off}>+</button></div>
       </div>
       <div class="sb-row">
-        <button class="sb-play${playing ? ' on' : ''}" data-s="play"${order.length ? '' : ' disabled'}>${icon(playing ? 'pause' : 'play', 'fill')}<span>${rec ? 'Stop' : playing ? 'Pause' : 'Play'}</span></button>
-        <button class="sb-next${rec ? ' rec' : ''}" data-s="next"${order.length ? '' : ' disabled'}>${rec ? 'Tap on each chord' : at < 0 ? 'Tap first chord' : 'Next chord'}</button>
-      </div>
-      <div class="beat-dots" aria-hidden="true">${'<i></i>'.repeat(sing.bar)}</div>`;
+        <button class="sb-prev" data-s="prev"${at > 0 ? '' : ' disabled'}>${icon('chevL')}<span>Previous</span></button>
+        <button class="sb-next" data-s="next"${order.length ? '' : ' disabled'}>${at < 0 ? 'Tap first chord' : at >= order.length - 1 ? 'Back to the top' : 'Next chord'}</button>
+      </div>`;
   }
 
   /** Light up where we are and keep that line in view. */
@@ -3171,142 +3137,33 @@ Jesus is the answer</pre>
     const y = el.getBoundingClientRect().top, h = innerHeight;
     if (y < h * 0.18 || y > h * 0.5) window.scrollTo({ top: window.scrollY + y - h * 0.3, behavior: 'smooth' });
   }
-  const later = (t, fn) => { // run when the sound at time t is heard
-    const mine = sing, id = setTimeout(() => { mine.timers.delete(id); if (sing === mine) fn(); }, Math.max(0, (t - audio.ctx.currentTime + (audio.ctx.outputLatency || 0)) * 1000));
-    mine.timers.add(id);
-  };
-  const beatTime = (b) => sing.t0 + (b * 60) / sing.bpm;
-  const beatNow = () => ((audio.ctx.currentTime - sing.t0) * sing.bpm) / 60;
-  function singTick() {
-    if (!sing || !sing.playing) return;
-    const ahead = audio.ctx.currentTime + 0.15;
-    while (beatTime(sing.click) < ahead) {
-      const b = sing.click++, t = beatTime(b), hit = ((b % sing.bar) + sing.bar) % sing.bar;
-      // the count before the song is always heard, even with the beat sound off
-      if (prefs.singBeat !== false || b < 0 || sing.rec) softBeat(t, hit === 0);
-      later(t, () => $$('#singBar .beat-dots i').forEach((d, i) => { d.classList.toggle('hit', i === hit); d.classList.toggle('acc', i === 0); }));
-    }
-    if (sing.rec) return;
-    while (beatTime(sing.due) < ahead) {
-      const t = beatTime(sing.due);
-      if (sing.again) { // a long chord is played again, softly, at each new bar so the key stays in the ear
-        strike(sing.notes[sing.order[sing.next - 1]], t, 0.6);
-      } else {
-        if (sing.next >= sing.order.length) { sing.due = Infinity; later(t, () => singPause(false, true)); return; }
-        const n = sing.next++;
-        sing.left = beatsAt(sing.order[n]);
-        strike(sing.notes[sing.order[n]], t);
-        later(t, () => { sing.at = n; singMark(true); });
-      }
-      const step = sing.left > sing.bar ? sing.bar : sing.left;
-      sing.due += step; sing.left -= step;
-      sing.again = sing.left > 0;
-    }
-  }
-  /** Start from the chord we are on (or the top), after one bar of counting in. */
-  function singPlay(rec) {
-    if (!soundOn() || !sing.order.length) return;
-    stopTicking();
-    if (rec) sing.at = -1;
-    sing.rec = rec ? { taps: [] } : null;
-    sing.t0 = audio.ctx.currentTime + 0.15 + (sing.bar * 60) / sing.bpm;
-    sing.click = -sing.bar; sing.due = 0; sing.again = false;
-    sing.next = Math.max(0, sing.at);
-    sing.playing = true;
-    sing.tick = setInterval(singTick, 25);
-    singTick(); singBar();
-    if (rec) $('.ch', main)?.closest('.ln')?.scrollIntoView({ block: 'center' });
-  }
-  function stopTicking() {
-    clearInterval(sing.tick);
-    sing.timers.forEach(clearTimeout); sing.timers.clear();
-    if (audio) hush(audio.ctx.currentTime);
-  }
-  function singPause(leaving, ended) {
-    const was = sing.rec;
-    stopTicking();
-    sing.playing = false; sing.rec = null;
-    if (was && was.taps.length > 1) singLearn(was.taps);
-    else if (was && !leaving) toast('Nothing was saved. Tap each chord as it changes.');
-    if (leaving) return;
-    if (ended) sing.at = -1;
-    singMark(); singBar();
-  }
-  /** Turn the taps into beats: each one goes to the nearest half beat (whole beat in fast songs). */
-  function singLearn(taps) {
-    const q = sing.bpm <= 100 ? 0.5 : 1, at = taps.map((x) => Math.round(x / q) * q);
-    saveBeats((b) => { for (let k = 0; k < at.length - 1; k++) b.b[sing.order[k]] = Math.min(64, Math.max(q, at[k + 1] - at[k])); });
-    toast(taps.length >= sing.order.length ? 'Timing saved. Press Play to hear it.' : `Timing saved for the first ${taps.length - 1} chord${taps.length === 2 ? '' : 's'}`);
-  }
-  /** Play one chord now, by hand. While the song is playing it carries on from there. */
+  /** Play one chord and carry on from there. */
   function singTap(n) {
-    if (!soundOn() || n < 0 || n >= sing.order.length) return;
-    const t = audio.ctx.currentTime + 0.01;
+    if (n < 0 || n >= sing.order.length || !soundOn()) return;
     sing.at = n;
-    if (sing.rec) sing.rec.taps.push(beatNow() - ((audio.ctx.outputLatency || 0) * sing.bpm) / 60);
-    else if (sing.playing) {
-      sing.timers.forEach(clearTimeout); sing.timers.clear();
-      const len = beatsAt(sing.order[n]);
-      sing.next = n + 1; sing.again = false; sing.left = 0;
-      sing.due = Math.max(0, Math.round(beatNow())) + len;
-    }
-    strike(sing.notes[sing.order[n]], t);
-    singMark(true);
-    if (sing.rec && n === sing.order.length - 1) { singPause(); return; }
-    const b = $('.sb-next', main);
-    if (b && !sing.rec) b.textContent = 'Next chord';
+    strike(sing.notes[sing.order[n]], audio.ctx.currentTime + 0.01);
+    singMark(true); singBar();
   }
-  const singNext = () => singTap(sing.at + 1 >= sing.order.length ? (sing.rec ? -1 : 0) : sing.at + 1);
+  const singNext = () => singTap(sing.at + 1 >= sing.order.length ? 0 : sing.at + 1);
+  /** Tapping a row starts from its first chord (a row or heading without chords: the next chord after it). */
+  function singRow(row) {
+    const i = sing.els.findIndex((el) => row.contains(el) || (row.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (i >= 0) singTap(sing.order.indexOf(i));
+  }
   function singKey(k) {
     sing.key = k;
     singChart(); singTip(); singBar();
-    if (!sing.playing && sing.at >= 0 && soundOn()) strike(sing.notes[sing.order[sing.at]], audio.ctx.currentTime + 0.01); // hear the new key straight away
+    if (sing.at >= 0 && soundOn()) strike(sing.notes[sing.order[sing.at]], audio.ctx.currentTime + 0.01); // hear the new key straight away
   }
-  function openTiming() {
-    if (sing.playing) singPause();
-    const d = modal('<div class="tm"></div>', 'sheet view-sheet'), i = sing.order[Math.max(0, sing.at)];
-    const draw = () => {
-      const p = cleanPeaks(sing.s.peaks), b = p && p.beats, all = (b && b.all) || sing.bar, own = b && b.sig === sing.toks.join(' ') && b.b.some(Boolean);
-      $('.tm', d).innerHTML = `<div class="vs-h"><h2>Chord timing</h2><form method="dialog"><button class="btn primary">Done</button></form></div>
-        <p>How long each chord lasts when you press Play. It’s saved with the song${team ? ' for everyone in the team' : ''}.</p>
-        <div class="tm-l">Every chord lasts</div>
-        <div class="seg tm-seg" role="group" aria-label="Beats for every chord">${[1, 2, 3, 4, 6, 8].map((n) => `<button data-all="${n}" aria-pressed="${!own && all === n}">${n}</button>`).join('')}</div><small class="tm-u">beats</small>
-        <div class="tm-l">Or teach it the real timing</div>
-        <p>Sing along to the beat and tap the big button each time the chord changes. It remembers.</p>
-        <button class="btn soft" data-rec>${icon('mic')}${own ? 'Teach it again' : 'Teach it'}</button>
-        ${sing.els.length ? `<div class="vs-row tm-one"><span>Only this chord: <b class="ch">${sing.els[i].innerHTML}</b></span><span class="sb-step"><button data-one="-1" aria-label="Shorter">−</button><span><small>beats</small><b>${beatsAt(i)}</b></span><button data-one="1" aria-label="Longer">+</button></span></div>` : ''}`;
-    };
-    d.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-all],[data-one],[data-rec]');
-      if (!b) return;
-      if (b.dataset.all) {
-        const own = beatsOwn();
-        if (own && !confirm('Give every chord the same length? The timing you taught it will be replaced.')) return;
-        saveBeats((x) => { x.all = +b.dataset.all; x.b = []; });
-        draw();
-      } else if (b.dataset.one) {
-        const was = beatsAt(i), up = +b.dataset.one > 0, step = was < 2 || (was === 2 && !up) ? 0.5 : 1;
-        saveBeats((x) => { x.b[i] = Math.min(64, Math.max(0.5, was + (up ? step : -step))); });
-        draw();
-      } else { d.close(); singPlay(true); }
-    });
-    draw();
-  }
-  const beatsOwn = () => { const p = cleanPeaks(sing.s.peaks); return !!(p && p.beats && p.beats.sig === sing.toks.join(' ') && p.beats.b.some(Boolean)); };
-
   main.addEventListener('click', (e) => {
     if (!sing) return;
     const ch = e.target.closest('#chart .ch');
-    if (ch) {
-      if (sing.rec) { singNext(); return; }
-      const i = sing.els.indexOf(ch);
-      singTap(sing.order.indexOf(i));
-      return;
-    }
+    if (ch) { singTap(sing.order.indexOf(sing.els.indexOf(ch))); return; }
+    const row = e.target.closest('#chart :is(.ln, .plain, .blk-label)');
+    if (row) { singRow(row); return; }
     const b = e.target.closest('[data-s]');
     if (!b) return;
     const act = b.dataset.s, k = keyInfo(sing.key);
-    if (sing.rec && /^(key|bpm|timing|use)/.test(act)) { toast('Press Stop first'); return; }
     switch (act) {
       case 'smaller': case 'bigger': changeSize(act === 'bigger' ? 2 : -2); break;
       case 'key-': case 'key+': if (k) singKey(keyFromSemi(k.semi + (act === 'key+' ? 1 : -1), k.minor)); break;
@@ -3318,15 +3175,7 @@ Jesus is the answer</pre>
         break;
       }
       case 'peaks': state.openPeaks = true; break;
-      case 'bpm-': case 'bpm+': {
-        const at = sing.playing ? beatNow() : 0;
-        sing.bpm = Math.min(260, Math.max(30, sing.bpm + (act === 'bpm+' ? 2 : -2)));
-        if (sing.playing) sing.t0 = audio.ctx.currentTime - (at * 60) / sing.bpm; // same place in the song, new speed
-        singBar(); break;
-      }
-      case 'beat': prefs.singBeat = prefs.singBeat === false; savePrefs(); singBar(); break;
-      case 'timing': openTiming(); break;
-      case 'play': sing.playing ? singPause() : singPlay(); break;
+      case 'prev': singTap(sing.at - 1); break;
       case 'next': singNext(); break;
     }
   });
@@ -3339,17 +3188,14 @@ Jesus is the answer</pre>
     } else singFor(singerById(v));
   });
   function singFor(x) {
-    if (sing.playing) singPause();
     sing.who = x; prefs.singer = x ? x.id : ''; savePrefs();
     singKey(startKey());
   }
   document.addEventListener('keydown', (e) => {
     if (!sing || e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest('input, textarea, select, dialog'))) return;
-    if (e.key === ' ') { e.preventDefault(); if (!e.repeat) (sing.rec ? singNext() : sing.playing ? singPause() : singPlay()); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); singNext(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (!sing.rec) singTap(sing.at - 1); }
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); if (!e.repeat) singNext(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); singTap(sing.at - 1); }
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && sing && sing.playing) singPause(); });
 
   /** Merge singers from the team into this device (newest edit wins). */
   const singerToRow = (x) => ({ team_id: team.id, id: x.id, name: x.name.slice(0, 80), top: x.top, updated: x.updated || 0, deleted: false });
@@ -5676,7 +5522,7 @@ Jesus is the answer</pre>
   let lastTap = 0;
   document.addEventListener('touchend', (e) => {
     const now = Date.now();
-    const onControl = e.target.closest && e.target.closest('button, a, input, textarea, select, label, .ch, .db');
+    const onControl = e.target.closest && e.target.closest('button, a, input, textarea, select, label, .ch, .db, .sing-in .chart');
     if (now - lastTap < 350 && !onControl && e.touches.length === 0) e.preventDefault();
     lastTap = now;
   }, { passive: false });
