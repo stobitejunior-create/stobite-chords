@@ -1162,3 +1162,6 @@ body.sing .main { margin-left: 0; }
 .sg-key { flex: none; min-width: 48px; height: 48px; padding: 0 6px; display: grid; place-items: center; border-radius: 14px; background: var(--surface-2); color: var(--muted); font-weight: 800; font-size: 18px; }
 .sg-key.ok, .sg-key.strain, .sg-key.high { background: color-mix(in srgb, var(--primary) 13%, transparent); color: var(--primary); }
 .artist-head .sub .btn { vertical-align: middle; }
+.sg-login { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 14.5px; }
+.sg-login .btn { flex: none; }
+.art-tile .sg-none { color: #b45309; margin-top: -3px; }

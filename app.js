@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 79; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 80; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -2744,6 +2744,48 @@ Jesus is the answer</pre>
   }
   const singerById = (id) => (id ? singers.find((x) => x.id === id) : null) || null;
   const sortedSingers = () => [...singers].sort((a, b) => a.name.localeCompare(b.name));
+  // Each login (team member) can belong to a singer, set by the leader or by that person. Someone who signs in on a phone and
+  // an iPad has two logins, both for the same singer. null = nobody has chosen, so a login with the singer's exact name counts.
+  const singerFor = (id, name) => (id == null ? singers.find((x) => normName(x.name) === normName(name || '')) || null : singerById(id));
+  const memberSinger = (m) => singerFor(m.singer_id, m.display_name);
+  const mySinger = () => (team ? singerFor(team.singerId, team.myName) : null);
+  const loginsOf = (x) => sync.members.filter((m) => memberSinger(m) === x);
+  async function linkLogin(userId, singerId) {
+    if (!sync.client || !navigator.onLine) { toast('You need to be online to do this'); return false; }
+    const { error } = await sync.client.rpc('set_member_singer', { t: team.id, u: userId, singer: singerId });
+    if (error) {
+      toast(error.code === 'PGRST202' || /schema cache|does not exist/i.test(error.message) ? 'Your team’s database needs its one-time update before logins can be linked' : 'Could not save: ' + error.message);
+      return false;
+    }
+    const m = sync.members.find((x) => x.user_id === userId);
+    if (m) m.singer_id = singerId;
+    if (userId === sync.userId) { team.singerId = singerId; writeJSON(TEAM_KEY, team); }
+    return true;
+  }
+  /** Leaders: which logins are this singer. */
+  function openLogins(x) {
+    const d = modal('<div class="fit-in"></div>', 'sheet fit-sheet');
+    const draw = () => {
+      $('.fit-in', d).innerHTML = `<div class="vs-h"><h2>Which login is ${esc(x.name)}?</h2><form method="dialog"><button class="btn primary">Done</button></form></div>
+        <p>Pick every phone or iPad they use. The app then knows it’s them, and shows their best key without asking.</p>
+        <div class="fit-list">${sync.members.map((m) => {
+          const s = memberSinger(m), on = s === x, joined = m.joined_at ? new Date(m.joined_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+          return `<div class="fit-row"><div><b>${esc(m.display_name)}${m.user_id === sync.userId ? ' (you)' : ''}</b><br><small>${s && !on ? `Now ${esc(s.name)}` : joined ? `Joined ${esc(joined)}` : ''}</small></div>
+            <button class="btn ${on ? 'primary' : 'ghost'}" data-login="${esc(m.user_id)}" aria-pressed="${on}">${on ? `${icon('check')}Chosen` : 'Choose'}</button></div>`;
+        }).join('') || '<p>Loading logins…</p>'}</div>
+        <p class="fine">Not here? They need to join the team first: Settings → Team → Invite.</p>`;
+    };
+    d.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-login]');
+      if (!b) return;
+      b.disabled = true;
+      const m = sync.members.find((y) => y.user_id === b.dataset.login);
+      if (m) await linkLogin(m.user_id, memberSinger(m) === x ? '' : x.id);
+      draw();
+    });
+    d.addEventListener('close', refreshView);
+    draw();
+  }
   const saveSingers = () => { writeJSON(singersKey(), singers); scheduleSync(); };
   /** Parts sung an octave lower: what this service chose, else what the song says. */
   const lowParts = (song, item) => (item && Array.isArray(item.low) ? item.low : (cleanPeaks(song.peaks) || { low: [] }).low);
@@ -2796,6 +2838,11 @@ Jesus is the answer</pre>
     if (who) {
       const f = checkFit(s, key, low, who);
       return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${esc(who.name)}: ${f ? f.word : 'not checked yet'}</b><small>${f ? `${esc(f.why)}${f.fix ? `. ${esc(f.fix)}` : ''}` : 'Add the song’s highest notes'}</small></span></button>`;
+    }
+    const me = mySinger(), mine = me && singerKey(s, me);
+    if (mine) {
+      const f = checkFit(s, key, low, me);
+      return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${mine.key ? `Your key: ${esc(prettyKey(mine.key))}` : 'No key fits you yet'}</b><small>${f ? `In ${esc(prettyKey(key))}: ${f.word}. ${esc(f.why.replace(/ their /g, ' your '))}` : 'The key you saved'}</small></span></button>`;
     }
     if (!parts) return '';
     const fits = singers.filter((x) => checkFit(s, key, low, x).over <= 0).length;
@@ -2866,7 +2913,7 @@ Jesus is the answer</pre>
 
   function viewSingers() {
     document.title = 'Singers · Stobite Chords';
-    const list = sortedSingers();
+    const me = mySinger(), list = sortedSingers().sort((a, b) => (b === me) - (a === me)), leads = team && team.role === 'leader' && sync.members.length;
     main.innerHTML = `
       <header class="topbar">
         <div class="tb-title"><h1>Singers</h1><p class="sub">${list.length} singer${list.length === 1 ? '' : 's'}${team && !sync.noSingers ? ' · shared with the team' : ''}</p></div>
@@ -2875,7 +2922,7 @@ Jesus is the answer</pre>
       <div class="content">
         ${team && (sync.noSingers || sync.noPeaks) ? '<p class="warn">Singers and highest notes are only on this device for now. Your team’s database needs its one-time update before they are shared.</p>' : ''}
         ${list.length ? '<p class="sub sg-hint">Tap a name to see their best key for each song.</p>' : ''}
-        <div class="${list.length ? 'art-grid' : ''}">${list.map((x) => `<a class="art-tile" href="#/singer/${enc(x.id)}">${artistPic(x)}<b>${esc(x.name)}</b><small>Up to ${noteName(x.top)}</small></a>`).join('')
+        <div class="${list.length ? 'art-grid' : ''}">${list.map((x) => `<a class="art-tile" href="#/singer/${enc(x.id)}">${artistPic(x)}<b>${esc(x.name)}${x === me ? ' (you)' : ''}</b><small>Up to ${noteName(x.top)}</small>${leads && !loginsOf(x).length ? '<small class="sg-none">No login yet</small>' : ''}</a>`).join('')
           || emptyState('mic', 'No singers yet', 'Add the people who sing at your church and the highest note each one sings comfortably.', `<button class="btn primary" data-sgadd>${icon('plus')}Add singer</button>`)}</div>
       </div>`;
     for (const b of $$('[data-sgadd]')) b.addEventListener('click', () => openSingerEditor(null, (x) => { if (x) go('#/singer/' + enc(x.id)); }));
@@ -2893,6 +2940,7 @@ Jesus is the answer</pre>
     const x = singerById(id);
     if (!x) { go('#/singers'); return; }
     document.title = `${x.name} · Stobite Chords`;
+    const isMe = mySinger() === x, leads = team && team.role === 'leader', names = [...new Set(loginsOf(x).map((m) => m.display_name))];
     const all = [...songs].sort((a, b) => a.title.localeCompare(b.title)).map((s) => [s, singerKey(s, x)]);
     main.innerHTML = `
       <header class="topbar">
@@ -2901,6 +2949,8 @@ Jesus is the answer</pre>
       </header>
       <div class="content">
         <div class="artist-head">${artistPic(x, 'lg')}<div><h1>${esc(x.name)}</h1><p class="sub">Comfortable up to ${noteName(x.top)} <button class="btn ghost icon-only" id="sgHear" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button></p></div></div>
+        ${team ? `<div class="sg-login"><span>${isMe ? `<b>This is you.</b> Songs open with your key.` : names.length ? `Login: <b>${esc(names.join(', '))}</b>` : leads ? 'No login chosen yet' : 'Is this you?'}</span>
+          ${leads ? `<button class="btn soft" id="sgLogins">${names.length ? 'Change login' : 'Choose login'}</button>` : isMe ? '<button class="btn ghost" id="sgNotMe">Not me</button>' : names.length ? '' : '<button class="btn soft" id="sgMe">This is me</button>'}</div>` : ''}
         <div class="searchbar">${icon('search')}<input type="search" id="sgQ" placeholder="Search songs…" autocomplete="off"></div>
         <div id="sgSongs"></div>
       </div>`;
@@ -2915,8 +2965,11 @@ Jesus is the answer</pre>
         + part('Key not known yet', 'Tap a song to try keys and save the one that feels right, or add the song’s highest notes in its editor.', rest)
         || emptyState('search', 'No songs found', songs.length ? 'Try a different search.' : 'Songs you add show up here.');
     };
-    $('#sgSongs').addEventListener('click', (e) => { if (e.target.closest('.song-card')) { prefs.singer = x.id; savePrefs(); } }); // practise as this person
+    $('#sgSongs').addEventListener('click', (e) => { if (e.target.closest('.song-card')) state.singAs = x.id; }); // practise as this person
     $('#sgQ').addEventListener('input', draw);
+    $('#sgLogins')?.addEventListener('click', () => openLogins(x));
+    $('#sgMe')?.addEventListener('click', async () => { if (await linkLogin(sync.userId, x.id)) { toast(`You’re ${x.name}`); viewSinger(x.id); } });
+    $('#sgNotMe')?.addEventListener('click', async () => { if (await linkLogin(sync.userId, '')) viewSinger(x.id); });
     $('#sgHear').addEventListener('click', () => playNote(x.top));
     $('#sgEdit').addEventListener('click', () => openSingerEditor(x, (out) => { if (out) viewSinger(out.id); else go('#/singers'); }));
     draw();
@@ -3096,7 +3149,8 @@ Jesus is the answer</pre>
     state.song = s; state.set = set; state.setIdx = set ? r.index : 0;
     pushRecent(s.id);
     const usual = songKeyInContext(s);
-    const who = singerById(prefs.singer) || singerById(item && item.singer);
+    const who = singerById(state.singAs) || mySinger() || singerById(prefs.singer) || singerById(item && item.singer);
+    state.singAs = '';
     sing = { s, item, usual, who, key: usual, at: -1 };
     sing.key = startKey();
     document.title = `Sing ${s.title} · Stobite Chords`;
@@ -3156,7 +3210,7 @@ Jesus is the answer</pre>
       small = `In ${prettyKey(key)}: ${now.word}. ${now.why}.${now.room ? ` Can go up to ${prettyKey(now.bestKey)}.` : ''}${!best ? ` ${now.fix}.` : ''}${dropped.length ? ` Sing the ${listOf(dropped)} an octave lower.` : ''}`;
     }
     $('#singTip').innerHTML = `<div class="sing-tip ${now ? now.cls : ''}">
-      <div class="st-top"><select class="pill-select" id="singWho" aria-label="Who's singing"><option value="">Who’s singing?</option>${people.map((x) => `<option value="${esc(x.id)}"${x === who ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="+">Add a singer…</option></select>
+      <div class="st-top"><select class="pill-select" id="singWho" aria-label="Who's singing"><option value="">Who’s singing?</option>${people.map((x) => `<option value="${esc(x.id)}"${x === who ? ' selected' : ''}>${esc(x.name)}${x === mySinger() ? ' (you)' : ''}</option>`).join('')}<option value="+">Add a singer…</option></select>
         <div><b>${esc(head)}</b><small>${esc(small)}</small></div></div>
       <div class="st-acts">
         ${best && !sameKey(best, key) ? `<button class="btn soft" data-s="use" data-k="${esc(best)}">Try ${esc(prettyKey(best))}</button>` : ''}
@@ -3239,7 +3293,8 @@ Jesus is the answer</pre>
     } else singFor(singerById(v));
   });
   function singFor(x) {
-    sing.who = x; prefs.singer = x ? x.id : ''; savePrefs();
+    sing.who = x;
+    if (!mySinger()) { prefs.singer = x ? x.id : ''; savePrefs(); } // a linked login always starts as its own singer
     singKey(startKey());
   }
   document.addEventListener('keydown', (e) => {
@@ -3811,11 +3866,16 @@ Jesus is the answer</pre>
 
   async function loadMembers() {
     if (!team || !sync.client) return;
-    const { data } = await sync.client.from('team_members').select('user_id, display_name, role, joined_at').eq('team_id', team.id).order('joined_at');
-    if (!data) return;
+    const get = (cols) => sync.client.from('team_members').select(cols).eq('team_id', team.id).order('joined_at');
+    let { data, error } = await get('user_id, display_name, role, joined_at, singer_id');
+    if (error && /singer_id/.test(error.message)) ({ data } = await get('user_id, display_name, role, joined_at')); // database not updated yet
+    if (!data || !team) return;
+    const was = JSON.stringify([sync.members, team.role, team.singerId]);
     sync.members = data;
     const me = data.find((m) => m.user_id === sync.userId);
     if (me && me.role !== team.role) { team.role = me.role; writeJSON(TEAM_KEY, team); }
+    if (me && (me.singer_id ?? null) !== (team.singerId ?? null)) { team.singerId = me.singer_id ?? null; writeJSON(TEAM_KEY, team); }
+    if (state.route && ['singers', 'singer', 'song'].includes(state.route.name) && was !== JSON.stringify([sync.members, team.role, team.singerId])) refreshView();
     if (state.route && state.route.name === 'settings' && !main.contains(document.activeElement)) viewSettings();
   }
 
@@ -4042,7 +4102,7 @@ Jesus is the answer</pre>
       </div>
       <div class="members">${sync.members.length ? sync.members.map((m) => `
         <div class="member"><span class="av" style="--h:${hueOf(m.user_id)}">${esc((m.display_name || '?')[0].toUpperCase())}</span>
-          <span><b>${esc(m.display_name)}${m.user_id === sync.userId ? ' (you)' : ''}</b><small>${m.role === 'leader' ? 'Leader' : 'Member'}</small></span>
+          <span><b>${esc(m.display_name)}${m.user_id === sync.userId ? ' (you)' : ''}</b><small>${m.role === 'leader' ? 'Leader' : 'Member'}${memberSinger(m) ? ` · sings as ${esc(memberSinger(m).name)}` : ''}</small></span>
           ${leader && m.user_id !== sync.userId ? `<button class="btn ghost icon-only danger" data-rm-member="${esc(m.user_id)}" title="Remove from team">${icon('x')}</button>` : ''}
         </div>`).join('') : '<p class="sub">Loading members…</p>'}</div>
       <div class="team-actions">
