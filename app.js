@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 78; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 79; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -739,14 +739,14 @@
   const cogBtn = () => `<a class="btn ghost icon-only cog" href="#/settings" title="Settings" aria-label="Settings">${icon('cog')}</a>`; // phones: Settings lives top right
   const NAV = [
     { key: 'songs', href: '#/', icon: 'music', label: 'Songs' },
-    { key: 'artists', href: '#/artists', icon: 'mic', label: 'Artists' },
+    { key: 'artists', href: '#/artists', icon: 'users', label: 'Artists' },
     { key: 'sets', href: '#/sets', icon: 'list', label: 'Setlists' },
-    { key: 'favorites', href: '#/favorites', icon: 'star', label: 'Favorites' },
+    { key: 'singers', href: '#/singers', icon: 'mic', label: 'Singers' },
     { key: 'settings', href: '#/settings', icon: 'sliders', label: 'Settings' },
   ];
 
   function navKey(r) {
-    if (r.name === 'songs') return r.fav ? 'favorites' : 'songs';
+    if (r.name === 'singers' || r.name === 'singer') return 'singers';
     if (r.name === 'artists' || r.name === 'artist') return 'artists';
     if (r.name === 'sets' || r.name === 'set' || (r.name === 'song' && r.setId)) return 'sets';
     if (r.name === 'settings' || r.name === 'language' || r.name === 'audit') return 'settings';
@@ -755,7 +755,7 @@
 
   function renderNav() {
     const active = navKey(state.route);
-    const counts = { songs: songs.length, artists: artists.length, sets: setlists.length, favorites: prefs.favs.filter(byId).length };
+    const counts = { songs: songs.length, artists: artists.length, sets: setlists.length, singers: singers.length };
     const recentSets = [...setlists].sort(bySetDate).slice(0, 6);
     $('#side').innerHTML = `
       <a class="brand" href="#/"><span class="logo"><img src="icon.svg" alt=""></span><span>Stobite Chords<small>Chord charts for worship</small></span></a>
@@ -765,7 +765,7 @@
       <a class="side-foot sync-pill" href="#/settings" data-sync>${syncPill()}</a>`;
     const tab = (n) => `<a href="${n.href}" class="${n.key === active ? 'on' : ''}">${icon(n.icon)}${n.label}</a>`;
     const by = (k) => NAV.find((n) => n.key === k);
-    $('#tabs').innerHTML = [tab(by('songs')), tab(by('artists')), `<a class="tab-plus" href="#/new" aria-label="New song"><span>${icon('plus')}</span></a>`, tab(by('sets')), tab(by('favorites'))].join('');
+    $('#tabs').innerHTML = [tab(by('songs')), tab(by('artists')), `<a class="tab-plus" href="#/new" aria-label="New song"><span>${icon('plus')}</span></a>`, tab(by('sets')), tab(by('singers'))].join('');
   }
 
   function applyTheme() {
@@ -784,7 +784,8 @@
     if (h.startsWith('#join=')) return { name: 'join', code: decodeURIComponent(h.slice(6)) };
     const p = h.replace(/^#\/?/, '').split('/').map((x) => decodeURIComponent(x));
     switch (p[0]) {
-      case 'favorites': return { name: 'songs', fav: true };
+      case 'singers': return { name: 'singers' };
+      case 'singer': return { name: 'singer', id: p[1] };
       case 'scan': return { name: 'scan' };
       case 'artists': return { name: 'artists' };
       case 'artist': return { name: 'artist', id: p[1] };
@@ -796,7 +797,7 @@
       case 'settings': return { name: 'settings' };
       case 'language': return { name: 'language' };
       case 'audit': return { name: 'audit' };
-      default: return { name: 'songs', fav: false };
+      default: return { name: 'songs' };
     }
   }
 
@@ -814,6 +815,7 @@
     state.leaveEditor?.();
     $$('dialog.view-sheet, dialog.more-menu, dialog.fit-sheet').forEach((d) => d.close());
     leaveSing();
+    if (r.name === 'sing' && state.route?.name !== 'sing') state.singBack = state.route?.name === 'singer' ? '#/singer/' + enc(state.route.id) : ''; // back to the singer's page when they came from there
     state.route = r;
     stopScroll(true);
     toggleMetro(false);
@@ -824,10 +826,12 @@
     renderNav();
     if (r.name !== 'set') editingSet = '';
     if (r.name !== 'songs') { state.selecting = false; state.selected = new Set(); $('#selbar')?.remove(); }
-    if (r.name === 'songs') viewSongs(r.fav);
+    if (r.name === 'songs') viewSongs();
     else if (r.name === 'sets') viewSets();
     else if (r.name === 'artists') viewArtists();
     else if (r.name === 'artist') viewArtist(r.id);
+    else if (r.name === 'singers') viewSingers();
+    else if (r.name === 'singer') viewSinger(r.id);
     else if (r.name === 'set') viewSet(r.id);
     else if (r.name === 'song') viewSong(r);
     else if (r.name === 'sing') viewSing(r);
@@ -905,14 +909,16 @@
     }).join('');
   }
 
-  function viewSongs(fav) {
-    document.title = fav ? 'Favorites · Stobite Chords' : 'Stobite Chords';
+  const FAV = '*favorites*'; // the Favorites filter sits with the tags but isn't one
+  function viewSongs() {
+    document.title = 'Stobite Chords';
     const recent = prefs.recent.map(byId).filter(Boolean).slice(0, 8);
     const tags = allTags();
-    if (state.tag && !tags.includes(state.tag)) state.tag = null;
+    const favs = songs.some((s) => isFav(s.id));
+    if (state.tag && !(state.tag === FAV ? favs : tags.includes(state.tag))) state.tag = null;
     main.innerHTML = `
       <header class="topbar">
-        <div class="tb-title"><h1>${fav ? 'Favorites' : 'Songs'}</h1><p class="sub"><span id="count"></span>${team ? ` · <a class="sync-pill inline" href="#/settings" data-sync>${syncPill()}</a>` : ''}</p></div>
+        <div class="tb-title"><h1>Songs</h1><p class="sub"><span id="count"></span>${team ? ` · <a class="sync-pill inline" href="#/settings" data-sync>${syncPill()}</a>` : ''}</p></div>
         <div class="tb-actions">
           <button class="btn ${state.selecting ? 'primary' : 'soft'}" data-act="select" title="Choose several songs">${icon('check')}<span>${state.selecting ? 'Done' : 'Select'}</span></button>
           ${cogBtn()}
@@ -920,13 +926,14 @@
       </header>
       <div class="content">
         ${!team && cloudReady() ? `<a class="warn-bar" href="#/settings">${icon('info')}<span><b>These songs are only on this device.</b> Create or join your team so they're kept safely online.</span></a>` : ''}
-        ${fav || state.selecting ? '' : nextSetsHTML()}
-        ${!fav && recent.length > 1 ? `<h2 class="h-sm">Jump back in</h2><div class="rail">${recent.map((s) => `
+        ${state.selecting ? '' : nextSetsHTML()}
+        ${recent.length > 1 ? `<h2 class="h-sm">Jump back in</h2><div class="rail">${recent.map((s) => `
           <a class="rc" href="#/s/${enc(s.id)}" style="--h:${hueOf(s.title)}"><b>${esc(s.title)}</b></a>`).join('')}</div>` : ''}
         <div class="searchbar">${icon('search')}<input type="search" id="q" placeholder="Search title, artist or lyrics…" value="${esc(state.query)}" autocomplete="off"></div>
         <div class="filters">
           <div class="chips" id="chips">
             <button class="chip${state.tag ? '' : ' on'}" data-tag="">All</button>
+            ${favs ? `<button class="chip${state.tag === FAV ? ' on' : ''}" data-tag="${FAV}">Favorites</button>` : ''}
             ${tags.map((t) => `<button class="chip${state.tag === t ? ' on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
           </div>
           <select class="sort" id="sort" aria-label="Sort songs">
@@ -936,7 +943,7 @@
         <div class="song-grid" id="list"></div>
       </div>`;
     const q = $('#q');
-    q.addEventListener('input', () => { state.query = q.value; fillList(fav); });
+    q.addEventListener('input', () => { state.query = q.value; fillList(); });
     $('#list').addEventListener('click', (e) => {
       if (!state.selecting) return;
       const c = e.target.closest('.song-card');
@@ -947,15 +954,15 @@
       c.classList.toggle('picked', state.selected.has(id));
       drawSelectBar();
     });
-    $('#sort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); fillList(fav); });
+    $('#sort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); fillList(); });
     $('#chips').addEventListener('click', (e) => {
       const c = e.target.closest('[data-tag]');
       if (!c) return;
       state.tag = c.dataset.tag || null;
       $$('#chips .chip').forEach((x) => x.classList.toggle('on', (x.dataset.tag || null) === state.tag));
-      fillList(fav);
+      fillList();
     });
-    fillList(fav);
+    fillList();
   }
 
   /** Search order: title starts with it, title has it, artist/featured/tags have it, then lyrics. 9 = no match. */
@@ -968,9 +975,9 @@
     return stripChords(s.chart).toLowerCase().includes(q) ? 3 : 9;
   }
 
-  function fillList(fav) {
+  function fillList() {
     const q = state.query.trim().toLowerCase();
-    const base = fav ? songs.filter((s) => isFav(s.id)) : songs;
+    const base = songs;
     const sorters = {
       title: (a, b) => a.title.localeCompare(b.title),
       artist: (a, b) => (a.artist || '~').localeCompare(b.artist || '~') || a.title.localeCompare(b.title),
@@ -978,7 +985,7 @@
       recent: (a, b) => (b.updated || 0) - (a.updated || 0) || a.title.localeCompare(b.title),
     };
     const list = base
-      .filter((s) => !state.tag || tagsOf(s).includes(state.tag))
+      .filter((s) => !state.tag || (state.tag === FAV ? isFav(s.id) : tagsOf(s).includes(state.tag)))
       .map((s) => [s, searchRank(s, q)])
       .filter(([, r]) => r < 9)
       .sort(([a, ra], [b, rb]) => ra - rb || (sorters[prefs.sort] || sorters.title)(a, b))
@@ -986,9 +993,7 @@
     $('#count').textContent = `${list.length === base.length ? '' : list.length + ' of '}${base.length} song${base.length === 1 ? '' : 's'}`;
     state.visible = list.map((s) => s.id);
     $('#list').classList.toggle('selecting', !!state.selecting);
-    $('#list').innerHTML = list.map((s) => songCard(s, state.selecting && state.selected.has(s.id))).join('') || (fav && !base.length
-      ? emptyState('star', 'No favorites yet', 'Tap the star on any song to keep it here for quick access.', '<a class="btn soft" href="#/">Browse songs</a>')
-      : emptyState('search', 'No songs found', songs.length ? 'Try a different search or filter.' : 'Add your first song to get started.', '<a class="btn primary" href="#/new">' + icon('plus') + 'New song</a>'));
+    $('#list').innerHTML = list.map((s) => songCard(s, state.selecting && state.selected.has(s.id))).join('') || emptyState('search', 'No songs found', songs.length ? 'Try a different search or filter.' : 'Add your first song to get started.', '<a class="btn primary" href="#/new">' + icon('plus') + 'New song</a>');
     drawSelectBar();
   }
 
@@ -1009,7 +1014,7 @@
 
   function endSelect() {
     state.selecting = false; state.selected = new Set();
-    if (state.route.name === 'songs') viewSongs(state.route.fav);
+    if (state.route.name === 'songs') viewSongs();
   }
 
   /** Add or remove tags on several songs at once. */
@@ -1071,7 +1076,7 @@
       const n = before.size;
       toast(n ? `Changed the tags on ${n} song${n === 1 ? '' : 's'}` : 'Those songs already had those tags', 'Undo', n ? () => {
         for (const [id, tags] of before) { const s = byId(id); if (s) { s.tags = tags; s.updated = Date.now(); } }
-        saveLibrary(); if (state.route.name === 'songs') viewSongs(state.route.fav);
+        saveLibrary(); if (state.route.name === 'songs') viewSongs();
         toast('Tags put back');
       } : null);
     });
@@ -1609,11 +1614,11 @@
       case 'import': openImport(); break;
       case 'select':
         state.selecting = !state.selecting; state.selected = new Set();
-        viewSongs(state.route.fav); break;
-      case 'select-all': state.selected = new Set(state.visible); fillList(state.route.fav); break;
-      case 'select-clear': state.selected = new Set(); fillList(state.route.fav); break;
+        viewSongs(); break;
+      case 'select-all': state.selected = new Set(state.visible); fillList(); break;
+      case 'select-clear': state.selected = new Set(); fillList(); break;
       case 'delete-selected':
-        if (confirmDelete([...state.selected])) { state.selecting = false; state.selected = new Set(); viewSongs(state.route.fav); }
+        if (confirmDelete([...state.selected])) { state.selecting = false; state.selected = new Set(); viewSongs(); }
         break;
       case 'set-selected': openAddToSet([...state.selected].map(byId).filter(Boolean), endSelect); break;
       case 'tag-selected': openTagSongs([...state.selected].map(byId).filter(Boolean), endSelect); break;
@@ -2630,7 +2635,6 @@ Jesus is the answer</pre>
       <header class="topbar"><div class="tb-title"><h1>Settings</h1><p class="sub">Make it yours</p></div></header>
       <div class="content narrow">
         ${sec('team', 'users', 'Team', teamSummary, teamCardHTML())}
-        ${sec('singers', 'mic', 'Singers', singers.length ? `${singers.length} singer${singers.length === 1 ? '' : 's'} · ${esc(sortedSingers().map((x) => x.name).join(', '))}` : 'Who sings, and how high', singersHTML())}
         ${sec('appearance', 'sliders', 'Appearance', `${{ auto: 'Auto', light: 'Light', dark: 'Dark' }[prefs.theme]} theme · text ${prefs.size}px`, `
           <div class="srow"><div><b>Theme</b><small>Follow your device, or choose one</small></div>
             ${seg('theme-set', prefs.theme, [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']])}</div>
@@ -2674,9 +2678,6 @@ Jesus is the answer</pre>
     $('#snd').addEventListener('click', () => { prefs.metroSound = !prefs.metroSound; savePrefs(); viewSettings(); });
     $('#restore').addEventListener('click', () => { mergeAll({ songs: STARTER_SONGS.map((s) => ({ ...s, tags: [...s.tags], updated: Date.now() })), setlists: [] }); viewSettings(); });
     bindTeamCard();
-    $('#sgAdd').addEventListener('click', () => openSingerEditor(null, viewSettings));
-    for (const b of $$('[data-singer]')) b.addEventListener('click', () => openSingerEditor(singerById(b.dataset.singer), viewSettings));
-    for (const b of $$('[data-hear-n]')) b.addEventListener('click', () => playNote(+b.dataset.hearN));
     $('#langEdit').addEventListener('click', unlockLanguage);
     $('#auditOpen')?.addEventListener('click', () => askAdminPassword('Audit', 'For the music director: see who last edited every song.', (pw) => { state.adminPw = pw; go('#/audit'); }));
     for (const b of $$('[data-restore]')) b.addEventListener('click', () => { restoreTrash(b.dataset.restore, b.dataset.id); viewSettings(); });
@@ -2863,12 +2864,62 @@ Jesus is the answer</pre>
     });
   }
 
-  function singersHTML() {
-    return `${team && (sync.noSingers || sync.noPeaks) ? '<p class="warn">Singers and highest notes are only on this device for now. Your team’s database needs its one-time update before they are shared.</p>' : ''}
-      ${sortedSingers().map((x) => `<div class="srow"><div><b>${esc(x.name)}</b><small>Comfortable up to ${noteName(x.top)}</small></div>
-        <span class="sg-acts"><button class="btn ghost icon-only" data-hear-n="${x.top}" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button><button class="btn soft" data-singer="${esc(x.id)}">Edit</button></span></div>`).join('')}
-      <div class="srow"><div><small>${singers.length ? 'Pick who is singing in a setlist, and each song shows if it fits them.' : 'Add the people who sing at your church and the highest note each one sings comfortably.'}</small></div>
-        <button class="btn${singers.length ? '' : ' primary'}" id="sgAdd">${icon('plus')}Add singer</button></div>`;
+  function viewSingers() {
+    document.title = 'Singers · Stobite Chords';
+    const list = sortedSingers();
+    main.innerHTML = `
+      <header class="topbar">
+        <div class="tb-title"><h1>Singers</h1><p class="sub">${list.length} singer${list.length === 1 ? '' : 's'}${team && !sync.noSingers ? ' · shared with the team' : ''}</p></div>
+        <div class="tb-actions"><button class="btn primary" data-sgadd>${icon('plus')}<span>Add singer</span></button>${cogBtn()}</div>
+      </header>
+      <div class="content">
+        ${team && (sync.noSingers || sync.noPeaks) ? '<p class="warn">Singers and highest notes are only on this device for now. Your team’s database needs its one-time update before they are shared.</p>' : ''}
+        ${list.length ? '<p class="sub sg-hint">Tap a name to see their best key for each song.</p>' : ''}
+        <div class="${list.length ? 'art-grid' : ''}">${list.map((x) => `<a class="art-tile" href="#/singer/${enc(x.id)}">${artistPic(x)}<b>${esc(x.name)}</b><small>Up to ${noteName(x.top)}</small></a>`).join('')
+          || emptyState('mic', 'No singers yet', 'Add the people who sing at your church and the highest note each one sings comfortably.', `<button class="btn primary" data-sgadd>${icon('plus')}Add singer</button>`)}</div>
+      </div>`;
+    for (const b of $$('[data-sgadd]')) b.addEventListener('click', () => openSingerEditor(null, (x) => { if (x) go('#/singer/' + enc(x.id)); }));
+  }
+
+  /** The key a song should be in for this singer: { key, note, cls }, or null when it can't be worked out yet. */
+  function singerKey(s, x) {
+    const usual = bandKey(s), mine = savedKey(s, x.id), f = checkFit(s, usual, lowParts(s), x);
+    if (mine) return { key: mine, note: 'Their saved key', cls: 'ok' };
+    if (!f) return null;
+    if (f.over <= 0) return { key: usual, note: 'Comfortable in the usual key', cls: 'ok' };
+    return { key: f.bestKey, note: f.bestKey ? `Best key. ${f.word} in ${prettyKey(usual)}` : `${f.word} in ${prettyKey(usual)}, and no key fits`, cls: f.cls };
+  }
+  function viewSinger(id) {
+    const x = singerById(id);
+    if (!x) { go('#/singers'); return; }
+    document.title = `${x.name} · Stobite Chords`;
+    const all = [...songs].sort((a, b) => a.title.localeCompare(b.title)).map((s) => [s, singerKey(s, x)]);
+    main.innerHTML = `
+      <header class="topbar">
+        <a class="btn ghost" href="#/singers">${icon('chevL')}<span>Singers</span></a>
+        <div class="tb-actions"><button class="btn soft" id="sgEdit">${icon('edit')}<span>Edit singer</span></button></div>
+      </header>
+      <div class="content">
+        <div class="artist-head">${artistPic(x, 'lg')}<div><h1>${esc(x.name)}</h1><p class="sub">Comfortable up to ${noteName(x.top)} <button class="btn ghost icon-only" id="sgHear" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button></p></div></div>
+        <div class="searchbar">${icon('search')}<input type="search" id="sgQ" placeholder="Search songs…" autocomplete="off"></div>
+        <div id="sgSongs"></div>
+      </div>`;
+    const row = ([s, k]) => `<a class="song-card" href="#/s/${enc(s.id)}/sing" data-id="${esc(s.id)}" style="--h:${hueOf(s.title)}">
+        <span class="sg-key ${k ? k.cls : ''}">${k && k.key ? esc(prettyKey(k.key)) : '–'}</span>
+        <span class="sc-body"><span class="sc-title">${esc(s.title)}</span><span class="sc-artist">${k ? esc(k.note) : esc(byline(s) || 'Unknown artist')}</span></span>${icon('chevR')}</a>`;
+    const draw = () => {
+      const q = $('#sgQ').value.trim().toLowerCase();
+      const hit = all.filter(([s]) => searchRank(s, q) < 3), known = hit.filter(([, k]) => k), rest = hit.filter(([, k]) => !k); // titles and artists, not lyrics
+      const part = (title, sub, list) => (list.length ? `<h2 class="h-sm">${title}</h2>${sub ? `<p class="sub sg-hint">${sub}</p>` : ''}<div class="song-grid sg-list">${list.map(row).join('')}</div>` : '');
+      $('#sgSongs').innerHTML = part('Their keys', 'Tap a song to practise it with the piano.', known)
+        + part('Key not known yet', 'Tap a song to try keys and save the one that feels right, or add the song’s highest notes in its editor.', rest)
+        || emptyState('search', 'No songs found', songs.length ? 'Try a different search.' : 'Songs you add show up here.');
+    };
+    $('#sgSongs').addEventListener('click', (e) => { if (e.target.closest('.song-card')) { prefs.singer = x.id; savePrefs(); } }); // practise as this person
+    $('#sgQ').addEventListener('input', draw);
+    $('#sgHear').addEventListener('click', () => playNote(x.top));
+    $('#sgEdit').addEventListener('click', () => openSingerEditor(x, (out) => { if (out) viewSinger(out.id); else go('#/singers'); }));
+    draw();
   }
 
   /** The highest notes of a song, in the editor. Returns { get, draw }. */
@@ -3049,10 +3100,10 @@ Jesus is the answer</pre>
     sing = { s, item, usual, who, key: usual, at: -1 };
     sing.key = startKey();
     document.title = `Sing ${s.title} · Stobite Chords`;
-    const back = set ? `#/set/${enc(set.id)}/${r.index}` : '#/s/' + enc(s.id);
+    const back = state.singBack || (set ? `#/set/${enc(set.id)}/${r.index}` : '#/s/' + enc(s.id));
     main.innerHTML = `
       <header class="topbar sing-top">
-        <a class="btn ghost icon-only" href="${back}" title="Back to the song" aria-label="Back to the song">${icon('chevL')}</a>
+        <a class="btn ghost icon-only" href="${back}" title="Back" aria-label="Back">${icon('chevL')}</a>
         <div class="tb-title"><h1>${esc(s.title)}</h1></div>
         <div class="seg" role="group" aria-label="Text size"><button data-s="smaller" aria-label="Smaller text">A−</button><button data-s="bigger" aria-label="Bigger text">A+</button></div>
       </header>
@@ -3824,10 +3875,12 @@ Jesus is the answer</pre>
     const a = document.activeElement;
     if (a && main.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { sync.pendingRefresh = true; return; }
     const y = window.scrollY;
-    if (r.name === 'songs') viewSongs(r.fav);
+    if (r.name === 'songs') viewSongs();
     else if (r.name === 'sets') viewSets();
     else if (r.name === 'artists') viewArtists();
     else if (r.name === 'artist') viewArtist(r.id);
+    else if (r.name === 'singers') viewSingers();
+    else if (r.name === 'singer') viewSinger(r.id);
     else if (r.name === 'set') viewSet(r.id);
     else if (r.name === 'song') viewSong(r);
     else if (r.name === 'settings') viewSettings();

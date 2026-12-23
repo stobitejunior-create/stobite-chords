@@ -30,13 +30,13 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 
 ## Layout
 
-- Phones: bottom bar = Songs, Artists, **+** (new song), Setlists, Favorites. Settings is the cog at the top right.
+- Phones: bottom bar = Songs, Artists, **+** (new song), Setlists, Singers. Settings is the cog at the top right.
 - Computers: sidebar with the same pages plus Settings.
 - Settings is in sections: Team, Appearance, Preferences, Library (share, import, restore, recently deleted).
 
 ## Features
 
-- Songs with key, tempo, time signature, tags and notes. You can search, filter by tag, sort, and mark favourites.
+- Songs with key, tempo, time signature, tags and notes. You can search, filter by tag, sort, and mark favourites (star), then filter by Favorites.
 - Chords as numbers, sol-fa (do di re mo mi fa fi so zi la to ti by default, editable) or letters. Special names can have their own sol-fa name.
 - My key (Settings): pick a key, e.g. F, and every song shows in it for you only, so tapping a chord shows it in F. Any song can have its own key.
 - Tap any chord to see its letter name and notes on a keyboard, in the key being played.
@@ -61,7 +61,7 @@ Settings → Team → **Create a team** gives a code and an invite link. Everyon
 - The editor asks for title, artist, key and lyrics; the rest is under **More details**.
 - Typing in the song editor is kept as a draft on the device until you tap Save.
 - The next service's setlist sits at the top of the Songs page.
-- **Singers** (Settings → Singers): each person's highest comfortable note. In the song editor, **Highest notes** takes the top note of each part (C4 = middle C); they move with the key, the short way round. Pick who's singing in a setlist (all songs or one song) and each song says Comfortable, Will strain (1–2 half steps over) or Too high (3 or more), with a key that fits. Any part can be sung an octave lower, on the song or just for one setlist. **Who can sing it?** (song page → More) shows every singer. Shared with the team after supabase/schema.sql update 10.
+- **Singers** (its own tab): each person's highest comfortable note. Tap a person to see their saved or best key for every song, and tap a song to practise it as them. In the song editor, **Highest notes** takes the top note of each part (C4 = middle C); they move with the key, the short way round. Pick who's singing in a setlist (all songs or one song) and each song says Comfortable, Will strain (1–2 half steps over) or Too high (3 or more), with a key that fits. Any part can be sung an octave lower, on the song or just for one setlist. **Who can sing it?** (song page → More) shows every singer. Shared with the team after supabase/schema.sql update 10.
 - **Singer** (button on the song page): singing practice. Big words, the singer's best key, and a soft piano for each chord. Tap Next and Previous (→ / ←), any chord, or any row to carry on from there. Lines marked x2 come round twice; go-back arrows are not followed. A singer's saved key is stored with the song (`peaks.keys`) and shared with the team; setlists show it. (Playing along to the BPM was in version 77 and taken out for now; see commit 374758c.)
 - **Send as message** gives a setlist in plain words (songs, order, key and bpm).
 - Setlists with a date, notes and a key per song. A setlist opens as a clean list; **Edit** shows the controls, **Done** hides them. **Split Worship / Praise** puts the songs under two headings; move a song across with its button or the arrows. Swipe or use the ←/→ keys to move between songs.

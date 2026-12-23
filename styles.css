@@ -1104,7 +1104,6 @@ body.stage .fit-card { display: none; }
 .pk-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
 #peakBox .sub { margin: 4px 0 10px; }
 .pk-row > b { width: 96px; font-size: 14.5px; } .pk-row .np { flex: 1 1 250px; max-width: 360px; }
-.sg-acts { display: flex; gap: 6px; }
 .fit-n { color: var(--text); font-size: 16px; margin-left: 4px; }
 .fit-list { margin: 10px 0; border-top: 1px solid var(--line); }
 .fit-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -1155,3 +1154,11 @@ body.sing .main { margin-left: 0; }
 .sb-next:active, .sb-prev:active { transform: scale(.98); }
 .sb-prev[disabled], .sb-next[disabled] { opacity: .4; }
 @media (max-width: 430px) { .view-btn small { display: none; } }
+
+/* singers page */
+.sg-hint { margin: 0 0 12px; } .content > .sg-hint:first-child { margin-top: 14px; }
+.sg-list { margin-bottom: 22px; }
+.sg-list .song-card > .ic { width: 18px; height: 18px; color: var(--faint); flex: none; }
+.sg-key { flex: none; min-width: 48px; height: 48px; padding: 0 6px; display: grid; place-items: center; border-radius: 14px; background: var(--surface-2); color: var(--muted); font-weight: 800; font-size: 18px; }
+.sg-key.ok, .sg-key.strain, .sg-key.high { background: color-mix(in srgb, var(--primary) 13%, transparent); color: var(--primary); }
+.artist-head .sub .btn { vertical-align: middle; }
