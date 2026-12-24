@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 81; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 82; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -2856,13 +2856,16 @@ Jesus is the answer</pre>
     if (n % 12 === 0 && n > 60) return n === 72 ? 'the next C above middle C' : 'a very high C';
     return o === 4 ? `the ${l} just above middle C` : o === 3 ? `the ${l} just below middle C` : o < 3 ? `a low ${l}` : o === 5 ? `the second ${l} above middle C` : `a very high ${l}`;
   }
-  /** One soft piano note. */
+  /** One short piano note: long enough to match, then it gets out of the way. */
+  const NOTE_HOLD = 0.55, NOTE_FADE = 0.09;
   let noteOver = 0;
   function playNote(n) {
     if (n == null || !soundOn()) return;
-    strike([n], audio.ctx.currentTime + 0.01, 2);
+    const t = audio.ctx.currentTime + 0.01;
+    strike([n], t, 2);
+    for (const x of audio.live) { x.g.gain.setTargetAtTime(0, t + NOTE_HOLD, NOTE_FADE); x.src.stop(t + NOTE_HOLD + NOTE_FADE * 6); } // still in audio.live, so the next key cuts it off cleanly
     clearTimeout(noteOver);
-    noteOver = setTimeout(() => { try { if (!sing && navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* only newer iPhones */ } }, 5000); // give other apps their sound back
+    noteOver = setTimeout(() => { try { if (!sing && navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* only newer iPhones */ } }, 1800); // give other apps their sound back
   }
   /** A real piano to pick a note from: press a key to hear it and choose it. Returns { get }. */
   const KB_LOW = 36, KB_HIGH = 84, KB_W = 46;
