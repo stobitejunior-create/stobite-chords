@@ -1098,12 +1098,9 @@ body.stage .fit-card { display: none; }
 .si-sing .si-key { margin: 0; flex: none; max-width: 45%; color: var(--text); }
 .si-sing .fit { flex: 1; min-width: 0; margin: 0; }
 .pill-input select { border: 0; background: transparent; font-weight: 700; padding: 6px 4px; outline: none; max-width: 190px; color: var(--text); }
-.np { display: flex; align-items: center; gap: 6px; }
-.np select { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); padding: 0 8px; font-weight: 700; min-width: 0; }
-.np [data-n] { flex: none; width: 78px; } .np [data-o] { flex: 1; } .np :disabled { opacity: .4; }
 .pk-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
 #peakBox .sub { margin: 4px 0 10px; }
-.pk-row > b { width: 96px; font-size: 14.5px; } .pk-row .np { flex: 1 1 250px; max-width: 360px; }
+.pk-row > b { width: 96px; font-size: 14.5px; } .pk-row .pk-note { min-width: 74px; justify-content: center; } .pk-row [hidden] { display: none; }
 .fit-n { color: var(--text); font-size: 16px; margin-left: 4px; }
 .fit-list { margin: 10px 0; border-top: 1px solid var(--line); }
 .fit-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -1165,3 +1162,24 @@ body.sing .main { margin-left: 0; }
 .sg-login { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 14.5px; }
 .sg-login .btn { flex: none; }
 .art-tile .sg-none { color: #b45309; margin-top: -3px; }
+
+/* piano to pick a note from */
+dialog.kb-dialog { width: min(620px, calc(100vw - 24px)); }
+dialog.modal p.kb-how { margin: 0 0 10px; }
+.kb-dialog h2:focus { outline: none; }
+.kb-dialog .field i { font-style: normal; font-weight: 500; color: var(--muted); }
+.kb-now { display: flex; align-items: baseline; gap: 10px; min-height: 34px; margin-bottom: 8px; color: var(--muted); font-size: 14.5px; }
+.kb-now b { font-size: 24px; font-weight: 800; color: var(--text); } .kb-now .link { margin-left: auto; }
+.kb { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; border-radius: 14px; border: 1px solid var(--line); background: #17142a; padding: 6px 0 8px; }
+.kb-in { position: relative; display: flex; height: 168px; }
+.kb button { font: inherit; cursor: pointer; padding: 0; display: flex; align-items: flex-end; justify-content: center; user-select: none; -webkit-user-select: none; }
+.kb-w { flex: none; width: 46px; height: 100%; border: 1px solid #c9c5da; border-radius: 0 0 8px 8px; background: #fff; color: #6d6988; font-size: 13px; font-weight: 700; }
+.kb-w span { padding-bottom: 9px; }
+.kb-b { position: absolute; top: 0; width: 30px; height: 104px; border: 1px solid #000; border-radius: 0 0 7px 7px; background: linear-gradient(#2b2740, #0d0b16); color: #b9b5cf; font-size: 10.5px; font-weight: 700; z-index: 1; }
+.kb-b span { padding-bottom: 7px; }
+.kb-w.mid::before { content: 'Middle'; position: absolute; bottom: 26px; font-size: 10.5px; font-weight: 750; color: #5b3df5; }
+.kb-w:active { background: #e9e4ff; } .kb-b:active { background: #4a3f86; }
+.kb button[aria-pressed="true"] { background: linear-gradient(#7b5cff, #5b3df5); border-color: #5b3df5; color: #fff; }
+.kb-w[aria-pressed="true"].mid::before { color: #fff; }
+.kb-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 18px; }
+.kb-acts .btn { justify-content: center; padding: 0 8px; }

@@ -57,7 +57,7 @@
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-  const APP_VERSION = 80; // shown in Settings; keep in step with CACHE in sw.js
+  const APP_VERSION = 81; // shown in Settings; keep in step with CACHE in sw.js
 
   /* ================= storage ================= */
   const LIB_KEY = 'stobite-chords:library';
@@ -2807,7 +2807,7 @@ Jesus is the answer</pre>
   /** Can this singer sing it in this key? */
   function checkFit(song, key, low, singer) {
     const parts = reachIn(song, key, low);
-    if (!parts || !singer) return null;
+    if (!parts || !singer || singer.top == null) return null;
     const p = cleanPeaks(song.peaks), d = keyShift(p.at, key), top = parts[0].note, over = top - singer.top;
     // the highest key that still keeps every part inside their range
     const best = Math.min(5, d - over), k = keyInfo(p.at);
@@ -2829,7 +2829,7 @@ Jesus is the answer</pre>
     if (!who) return '';
     const key = item.key || bandKey(song), f = checkFit(song, key, lowParts(song, item), who), mine = savedKey(song, who.id);
     const own = mine && !sameKey(mine, key) ? `They practise it in ${esc(prettyKey(mine))}` : '';
-    return `<span class="fit ${f ? f.cls : 'none'}" role="button" tabindex="0" data-fit="${i}">${named ? `<b>${esc(who.name)}</b> ` : ''}${f ? `<b>${f.word}</b>${f.over > 0 ? `. ${esc(f.why)}. ${esc(f.fix)}` : ''}${own ? `. ${own}` : ''}` : own || (keyInfo(key) ? 'Add the song’s highest notes to check' : 'The song needs a key first')}</span>`;
+    return `<span class="fit ${f ? f.cls : 'none'}" role="button" tabindex="0" data-fit="${i}">${named ? `<b>${esc(who.name)}</b> ` : ''}${f ? `<b>${f.word}</b>${f.over > 0 ? `. ${esc(f.why)}. ${esc(f.fix)}` : ''}${own ? `. ${own}` : ''}` : own || (!keyInfo(key) ? 'The song needs a key first' : who.top == null ? 'Add their highest note to check' : 'Add the song’s highest notes to check')}</span>`;
   }
   /** The line on the song page. */
   function songFit(s, item, key) {
@@ -2837,7 +2837,7 @@ Jesus is the answer</pre>
     const low = lowParts(s, item), parts = reachIn(s, key, low), who = item && singerById(item.singer);
     if (who) {
       const f = checkFit(s, key, low, who);
-      return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${esc(who.name)}: ${f ? f.word : 'not checked yet'}</b><small>${f ? `${esc(f.why)}${f.fix ? `. ${esc(f.fix)}` : ''}` : 'Add the song’s highest notes'}</small></span></button>`;
+      return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${esc(who.name)}: ${f ? f.word : 'not checked yet'}</b><small>${f ? `${esc(f.why)}${f.fix ? `. ${esc(f.fix)}` : ''}` : who.top == null ? 'Add their highest note in the Singers tab' : 'Add the song’s highest notes'}</small></span></button>`;
     }
     const me = mySinger(), mine = me && singerKey(s, me);
     if (mine) {
@@ -2845,54 +2845,69 @@ Jesus is the answer</pre>
       return `<button class="fit-card ${f ? f.cls : 'none'}" data-act="fit">${icon('mic')}<span><b>${mine.key ? `Your key: ${esc(prettyKey(mine.key))}` : 'No key fits you yet'}</b><small>${f ? `In ${esc(prettyKey(key))}: ${f.word}. ${esc(f.why.replace(/ their /g, ' your '))}` : 'The key you saved'}</small></span></button>`;
     }
     if (!parts) return '';
-    const fits = singers.filter((x) => checkFit(s, key, low, x).over <= 0).length;
-    return `<button class="fit-card" data-act="fit">${icon('mic')}<span><b>Highest note ${noteName(parts[0].note, key)}</b><small>${partLabel(parts[0].id)}${singers.length ? ` · comfortable for ${fits} of ${singers.length} singer${singers.length === 1 ? '' : 's'}` : ' · add your singers to see who fits'}</small></span></button>`;
+    const known = singers.filter((x) => x.top != null), fits = known.filter((x) => checkFit(s, key, low, x).over <= 0).length;
+    return `<button class="fit-card" data-act="fit">${icon('mic')}<span><b>Highest note ${noteName(parts[0].note, key)}</b><small>${partLabel(parts[0].id)}${known.length ? ` · comfortable for ${fits} of ${known.length} singer${known.length === 1 ? '' : 's'}` : singers.length ? ' · add your singers’ highest notes to see who fits' : ' · add your singers to see who fits'}</small></span></button>`;
   }
 
-  /** Two small lists, the note and how high, plus a button to hear it. */
-  const OCTAVES = { 2: '2 · very low', 3: '3 · below middle C', 4: '4 · middle C and up', 5: '5 · high' };
-  function notePicker(id, n, key) {
-    const names = namesIn(key), oct = n == null ? 4 : Math.floor(n / 12) - 1, octs = Object.keys(OCTAVES).map(Number);
-    if (!octs.includes(oct)) octs.push(oct);
-    return `<span class="np" data-np="${esc(id)}"><select data-n aria-label="Note"><option value="">Note</option>${names.map((x, i) => `<option value="${i}"${n != null && n % 12 === i ? ' selected' : ''}>${x}</option>`).join('')}</select>
-      <select data-o aria-label="How high"${n == null ? ' disabled' : ''}>${octs.sort((a, b) => a - b).map((o) => `<option value="${o}"${o === oct ? ' selected' : ''}>${OCTAVES[o] || o}</option>`).join('')}</select>
-      <button type="button" class="btn ghost icon-only" data-hear title="Hear this note" aria-label="Hear this note"${n == null ? ' disabled' : ''}>${icon('volume')}</button></span>`;
+  /** Where a note is, in words. */
+  function plainNote(n) {
+    const o = Math.floor(n / 12) - 1, l = MIX[n % 12];
+    if (n === 60) return 'middle C';
+    if (n % 12 === 0 && n > 60) return n === 72 ? 'the next C above middle C' : 'a very high C';
+    return o === 4 ? `the ${l} just above middle C` : o === 3 ? `the ${l} just below middle C` : o < 3 ? `a low ${l}` : o === 5 ? `the second ${l} above middle C` : `a very high ${l}`;
   }
-  function readPicker(np) {
-    const n = $('[data-n]', np).value;
-    $('[data-o]', np).disabled = $('[data-hear]', np).disabled = n === '';
-    return n === '' ? null : (+$('[data-o]', np).value + 1) * 12 + +n;
-  }
-  let toneCtx = null;
+  /** One soft piano note. */
+  let noteOver = 0;
   function playNote(n) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC || n == null) return;
-    toneCtx = toneCtx || new AC();
-    toneCtx.resume();
-    const t = toneCtx.currentTime + 0.02, hz = 440 * 2 ** ((n - 69) / 12);
-    [[1, 0.32], [2, 0.12], [3, 0.05]].forEach(([m, v]) => {
-      const o = toneCtx.createOscillator(), g = toneCtx.createGain();
-      o.frequency.value = hz * m;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(v, t + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
-      o.connect(g).connect(toneCtx.destination);
-      o.start(t); o.stop(t + 1.5);
+    if (n == null || !soundOn()) return;
+    strike([n], audio.ctx.currentTime + 0.01, 2);
+    clearTimeout(noteOver);
+    noteOver = setTimeout(() => { try { if (!sing && navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* only newer iPhones */ } }, 5000); // give other apps their sound back
+  }
+  /** A real piano to pick a note from: press a key to hear it and choose it. Returns { get }. */
+  const KB_LOW = 36, KB_HIGH = 84, KB_W = 46;
+  function pianoPicker(box, start, key, onPick) {
+    let n = start, w = 0;
+    const names = namesIn(key), keys = [];
+    for (let k = KB_LOW; k <= KB_HIGH; k++) {
+      const black = MIX[k % 12].length > 1, label = `${names[k % 12]}${k === 60 ? ', middle C' : ''}`;
+      keys.push(`<button type="button" class="${black ? 'kb-b' : 'kb-w'}${k === 60 ? ' mid' : ''}" data-k="${k}" aria-label="${esc(label)}" aria-pressed="false"${black ? ` style="left:${w * KB_W - 15}px"` : ''}><span>${esc(names[k % 12])}</span></button>`);
+      if (!black) w++;
+    }
+    box.innerHTML = `<div class="kb-now" aria-live="polite"></div>
+      <div class="kb"><div class="kb-in" style="width:${w * KB_W}px">${keys.join('')}</div></div>
+      <div class="kb-acts"><button type="button" class="btn soft" data-kb="-1">${icon('chevL')}Lower</button><button type="button" class="btn soft" data-kb="0">${icon('volume')}Hear it</button><button type="button" class="btn soft" data-kb="1">Higher${icon('chevR')}</button></div>`;
+    const kb = $('.kb', box), el = (k) => $(`[data-k="${k}"]`, box);
+    const show = (k, smooth) => { const e = el(k); if (e) kb.scrollTo({ left: e.offsetLeft + e.offsetWidth / 2 - kb.clientWidth / 2, behavior: smooth ? 'smooth' : 'auto' }); };
+    const draw = () => {
+      for (const b of $$('[aria-pressed]', kb)) b.setAttribute('aria-pressed', +b.dataset.k === n);
+      $('.kb-now', box).innerHTML = n == null ? '<span>Press a key, or swipe for more</span>' : `<b>${esc(noteName(n, key))}</b><span>${esc(plainNote(n))}</span><button type="button" class="link" data-kb="x">Clear</button>`;
+      $('[data-kb="-1"]', box).disabled = n != null && n <= KB_LOW;
+      $('[data-kb="1"]', box).disabled = n != null && n >= KB_HIGH;
+      $('[data-kb="0"]', box).disabled = n == null;
+    };
+    const pick = (k) => { n = k; draw(); playNote(k); onPick?.(k); };
+    box.addEventListener('click', (e) => {
+      const k = e.target.closest('[data-k]'), a = e.target.closest('[data-kb]');
+      if (k) pick(+k.dataset.k);
+      else if (a && a.dataset.kb === 'x') pick(null);
+      else if (a && a.dataset.kb === '0') playNote(n);
+      else if (a) { pick(n == null ? 60 : Math.min(KB_HIGH, Math.max(KB_LOW, n + +a.dataset.kb))); show(n, true); }
     });
+    draw(); show(n ?? 64); // middle C is in view to begin with
+    return { get: () => n };
   }
 
   function openSingerEditor(a, done) {
-    let top = a ? a.top : null;
     const d = modal(`
-      <h2>${a ? 'Edit singer' : 'Add a singer'}</h2>
+      <h2${a ? ' tabindex="-1" autofocus' : ''}>${a ? 'Edit singer' : 'Add a singer'}</h2>
       <div class="fields one"><label class="field">Name<input id="sgName" maxlength="80" value="${esc(a ? a.name : '')}" placeholder="e.g. Grace" autocomplete="off"></label>
-        <div class="field">Highest comfortable note${notePicker('top', top)}</div></div>
-      <p class="fine">The highest note they sing easily, before they strain or go into falsetto. C4 is middle C on the piano, and F4 is the F just above it. Tap the speaker to hear the note.</p>
+        <div class="field"><span>Highest comfortable note <i>(optional)</i></span></div></div>
+      <p class="kb-how">Press a key and have them sing that same sound. Keep going higher, and stop on the last note that still feels easy.</p>
+      <div id="sgKb"></div>
       <div class="row" style="justify-content:space-between">${a ? '<button type="button" class="btn danger" id="sgDel">Delete</button>' : '<span></span>'}
-        <span style="display:flex;gap:8px"><form method="dialog"><button class="btn ghost">Cancel</button></form><button type="button" class="btn primary" id="sgSave">Save</button></span></div>`);
-    const np = $('.np', d);
-    np.addEventListener('change', () => { top = readPicker(np); playNote(top); });
-    $('[data-hear]', np).addEventListener('click', () => playNote(top));
+        <span style="display:flex;gap:8px"><form method="dialog"><button class="btn ghost">Cancel</button></form><button type="button" class="btn primary" id="sgSave">Save</button></span></div>`, 'kb-dialog');
+    const kb = pianoPicker($('#sgKb', d), a ? a.top : null, 'C');
     $('#sgDel', d)?.addEventListener('click', () => {
       if (!confirm(`Delete ${a.name} from your singers?`)) return;
       trashPut('singers', a);
@@ -2903,9 +2918,8 @@ Jesus is the answer</pre>
       const name = $('#sgName', d).value.trim().replace(/\s+/g, ' ');
       if (!name) { $('#sgName', d).focus(); toast('Give the singer a name'); return; }
       if (singers.some((x) => x !== a && normName(x.name) === normName(name))) { toast(`${name} is already in your singers`); return; }
-      if (top == null) { toast('Pick their highest comfortable note'); return; }
       const out = a || { id: uid() };
-      Object.assign(out, { name, top, updated: Date.now() });
+      Object.assign(out, { name, top: kb.get(), updated: Date.now() });
       if (!a) singers.push(out);
       saveSingers(); d.close(); toast('Singer saved'); done?.(out);
     });
@@ -2922,7 +2936,7 @@ Jesus is the answer</pre>
       <div class="content">
         ${team && (sync.noSingers || sync.noPeaks) ? '<p class="warn">Singers and highest notes are only on this device for now. Your team’s database needs its one-time update before they are shared.</p>' : ''}
         ${list.length ? '<p class="sub sg-hint">Tap a name to see their best key for each song.</p>' : ''}
-        <div class="${list.length ? 'art-grid' : ''}">${list.map((x) => `<a class="art-tile" href="#/singer/${enc(x.id)}">${artistPic(x)}<b>${esc(x.name)}${x === me ? ' (you)' : ''}</b><small>Up to ${noteName(x.top)}</small>${leads && !loginsOf(x).length ? '<small class="sg-none">No login yet</small>' : ''}</a>`).join('')
+        <div class="${list.length ? 'art-grid' : ''}">${list.map((x) => `<a class="art-tile" href="#/singer/${enc(x.id)}">${artistPic(x)}<b>${esc(x.name)}${x === me ? ' (you)' : ''}</b><small>${x.top == null ? 'No highest note yet' : `Up to ${noteName(x.top)}`}</small>${leads && !loginsOf(x).length ? '<small class="sg-none">No login yet</small>' : ''}</a>`).join('')
           || emptyState('mic', 'No singers yet', 'Add the people who sing at your church and the highest note each one sings comfortably.', `<button class="btn primary" data-sgadd>${icon('plus')}Add singer</button>`)}</div>
       </div>`;
     for (const b of $$('[data-sgadd]')) b.addEventListener('click', () => openSingerEditor(null, (x) => { if (x) go('#/singer/' + enc(x.id)); }));
@@ -2948,7 +2962,8 @@ Jesus is the answer</pre>
         <div class="tb-actions"><button class="btn soft" id="sgEdit">${icon('edit')}<span>Edit singer</span></button></div>
       </header>
       <div class="content">
-        <div class="artist-head">${artistPic(x, 'lg')}<div><h1>${esc(x.name)}</h1><p class="sub">Comfortable up to ${noteName(x.top)} <button class="btn ghost icon-only" id="sgHear" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button></p></div></div>
+        <div class="artist-head">${artistPic(x, 'lg')}<div><h1>${esc(x.name)}</h1>${x.top == null ? `<p class="sub">Highest note not added yet</p><button class="btn soft" id="sgTop">${icon('plus')}Add highest note</button>`
+          : `<p class="sub">Comfortable up to <b>${noteName(x.top)}</b> <button class="btn ghost icon-only" id="sgHear" title="Hear this note" aria-label="Hear ${noteName(x.top)}">${icon('volume')}</button></p><p class="sub">${plainNote(x.top).replace(/^./, (c) => c.toUpperCase())}</p>`}</div></div>
         ${team ? `<div class="sg-login"><span>${isMe ? `<b>This is you.</b> Songs open with your key.` : names.length ? `Login: <b>${esc(names.join(', '))}</b>` : leads ? 'No login chosen yet' : 'Is this you?'}</span>
           ${leads ? `<button class="btn soft" id="sgLogins">${names.length ? 'Change login' : 'Choose login'}</button>` : isMe ? '<button class="btn ghost" id="sgNotMe">Not me</button>' : names.length ? '' : '<button class="btn soft" id="sgMe">This is me</button>'}</div>` : ''}
         <div class="searchbar">${icon('search')}<input type="search" id="sgQ" placeholder="Search songs…" autocomplete="off"></div>
@@ -2962,7 +2977,7 @@ Jesus is the answer</pre>
       const hit = all.filter(([s]) => searchRank(s, q) < 3), known = hit.filter(([, k]) => k), rest = hit.filter(([, k]) => !k); // titles and artists, not lyrics
       const part = (title, sub, list) => (list.length ? `<h2 class="h-sm">${title}</h2>${sub ? `<p class="sub sg-hint">${sub}</p>` : ''}<div class="song-grid sg-list">${list.map(row).join('')}</div>` : '');
       $('#sgSongs').innerHTML = part('Their keys', 'Tap a song to practise it with the piano.', known)
-        + part('Key not known yet', 'Tap a song to try keys and save the one that feels right, or add the song’s highest notes in its editor.', rest)
+        + part('Key not known yet', x.top == null ? 'Add their highest note and the app can work these out. Or tap a song, try keys and save the one that feels right.' : 'Tap a song to try keys and save the one that feels right, or add the song’s highest notes in its editor.', rest)
         || emptyState('search', 'No songs found', songs.length ? 'Try a different search.' : 'Songs you add show up here.');
     };
     $('#sgSongs').addEventListener('click', (e) => { if (e.target.closest('.song-card')) state.singAs = x.id; }); // practise as this person
@@ -2970,8 +2985,10 @@ Jesus is the answer</pre>
     $('#sgLogins')?.addEventListener('click', () => openLogins(x));
     $('#sgMe')?.addEventListener('click', async () => { if (await linkLogin(sync.userId, x.id)) { toast(`You’re ${x.name}`); viewSinger(x.id); } });
     $('#sgNotMe')?.addEventListener('click', async () => { if (await linkLogin(sync.userId, '')) viewSinger(x.id); });
-    $('#sgHear').addEventListener('click', () => playNote(x.top));
-    $('#sgEdit').addEventListener('click', () => openSingerEditor(x, (out) => { if (out) viewSinger(out.id); else go('#/singers'); }));
+    $('#sgHear')?.addEventListener('click', () => playNote(x.top));
+    const edit = () => openSingerEditor(x, (out) => { if (out) viewSinger(out.id); else go('#/singers'); });
+    $('#sgEdit').addEventListener('click', edit);
+    $('#sgTop')?.addEventListener('click', edit);
     draw();
   }
 
@@ -2988,23 +3005,26 @@ Jesus is the answer</pre>
     const draw = () => {
       drawSum();
       if (!keyInfo(key())) { box.innerHTML = '<p class="sub">Pick the song’s key first. The notes move with it.</p>'; return; }
-      box.innerHTML = `<p class="sub">The highest note sung in each part, <b>in ${esc(prettyKey(key()))}</b>. Change the key and these move with it. C4 is middle C.</p>
-        ${sungParts(ta.value, p.n).map((id) => `<div class="pk-row"><b>${esc(partLabel(id))}</b>${notePicker(id, now(id), key())}
+      box.innerHTML = `<p class="sub">The highest note sung in each part, <b>in ${esc(prettyKey(key()))}</b>. Change the key and these move with it.</p>
+        ${sungParts(ta.value, p.n).map((id) => `<div class="pk-row"><b>${esc(partLabel(id))}</b><button type="button" class="btn soft pk-note" data-pick="${esc(id)}">${p.n[id] == null ? 'Pick on the piano' : `<b>${esc(noteName(now(id), key()))}</b>`}</button>
+          <button type="button" class="btn ghost icon-only" data-hear="${esc(id)}" title="Hear this note" aria-label="Hear the highest note in the ${esc(partLabel(id))}"${p.n[id] == null ? ' hidden' : ''}>${icon('volume')}</button>
           <button type="button" class="chip${p.low.includes(id) ? ' on' : ''}" data-low="${esc(id)}" aria-pressed="${p.low.includes(id)}"${p.n[id] == null ? ' hidden' : ''}>Sing an octave lower</button></div>`).join('')}`;
     };
-    box.addEventListener('change', (e) => {
-      const np = e.target.closest('.np');
-      if (!np) return;
-      const id = np.dataset.np, n = readPicker(np);
-      if (!Object.keys(p.n).length) p.at = key();
-      if (n == null) { delete p.n[id]; p.low = p.low.filter((x) => x !== id); } else { p.n[id] = n - keyShift(p.at, key()); playNote(n); }
-      const chip = np.parentNode.querySelector('[data-low]');
-      chip.hidden = n == null; if (n == null) chip.classList.remove('on');
-      drawSum();
-    });
+    const pickPart = (id) => {
+      const d = modal(`<h2 tabindex="-1" autofocus>Highest note in the ${esc(partLabel(id))}</h2>
+        <p class="kb-how">Sing the highest bit, then press keys until you hear that same note. This is in ${esc(prettyKey(key()))}.</p>
+        <div id="pkKb"></div>
+        <form method="dialog" class="row" style="justify-content:flex-end"><button class="btn primary">Done</button></form>`, 'kb-dialog');
+      pianoPicker($('#pkKb', d), now(id), key(), (n) => {
+        if (!Object.keys(p.n).length) p.at = key();
+        if (n == null) { delete p.n[id]; p.low = p.low.filter((x) => x !== id); } else p.n[id] = n - keyShift(p.at, key());
+        draw();
+      });
+    };
     box.addEventListener('click', (e) => {
-      const low = e.target.closest('[data-low]'), hear = e.target.closest('[data-hear]');
-      if (hear) playNote(readPicker(hear.closest('.np')));
+      const low = e.target.closest('[data-low]'), hear = e.target.closest('[data-hear]'), pick = e.target.closest('[data-pick]');
+      if (hear) playNote(now(hear.dataset.hear));
+      if (pick) pickPart(pick.dataset.pick);
       if (!low) return;
       const id = low.dataset.low, on = !p.low.includes(id);
       p.low = on ? [...p.low, id] : p.low.filter((x) => x !== id);
@@ -3035,7 +3055,7 @@ Jesus is the answer</pre>
         ${parts ? '' : `<p><a class="btn soft" href="#/e/${enc(song.id)}" data-peaks>${icon('edit')}Add the song’s highest notes</a></p>`}
         <div class="fit-list">${sortedSingers().map((x) => {
           const c = checkFit(song, key, low, x), on = it && it.singer === x.id, mine = savedKey(song, x.id), use = mine && !sameKey(mine, key) ? mine : c && c.over > 0 ? c.bestKey : '';
-          return `<div class="fit-row${on ? ' on' : ''}"><div><b>${esc(x.name)}</b> <small>up to ${noteName(x.top)}${mine ? ` · practises it in ${esc(prettyKey(mine))}` : ''}</small>${c ? `<span class="fit ${c.cls}"><b>${c.word}</b> ${esc(c.why)}${c.room ? `. Can go up to ${esc(prettyKey(c.bestKey))}` : ''}${c.fix ? `. ${esc(c.fix)}` : ''}</span>` : ''}</div>
+          return `<div class="fit-row${on ? ' on' : ''}"><div><b>${esc(x.name)}</b> <small>${x.top == null ? 'highest note not added yet' : `up to ${noteName(x.top)}`}${mine ? ` · practises it in ${esc(prettyKey(mine))}` : ''}</small>${c ? `<span class="fit ${c.cls}"><b>${c.word}</b> ${esc(c.why)}${c.room ? `. Can go up to ${esc(prettyKey(c.bestKey))}` : ''}${c.fix ? `. ${esc(c.fix)}` : ''}</span>` : ''}</div>
             ${use ? `<button class="btn soft" data-usekey="${esc(use)}">${it ? 'Use' : 'Try'} ${esc(prettyKey(use))}</button>` : ''}
             ${it ? `<button class="btn ${on ? 'primary' : 'ghost'}" data-sing="${esc(x.id)}" aria-pressed="${!!on}">${on ? 'Singing' : 'Choose'}</button>` : ''}</div>`;
         }).join('')}</div>
@@ -3204,7 +3224,7 @@ Jesus is the answer</pre>
     let head = '', small = '';
     if (!keyInfo(usual)) { head = 'This song needs a key first'; small = 'Tap Edit on the song page and pick it. Until then the chords sound in C.'; }
     else if (!who) { head = people.length ? 'Who’s singing?' : 'Add the people who sing'; small = people.length ? 'Pick your name to see your best key.' : 'Then each song can show their best key.'; }
-    else if (!f) { head = 'Best key not known yet'; small = 'It needs the song’s highest notes. Until then, try keys below and save the one that feels right.'; }
+    else if (!f) { head = 'Best key not known yet'; small = `It needs ${who.top == null ? `${who.name}’s highest note` : 'the song’s highest notes'}. Until then, try keys below and save the one that feels right.`; }
     else {
       head = best ? `Best key for ${who.name}: ${prettyKey(best)}` : `No key keeps it all in reach for ${who.name}`;
       small = `In ${prettyKey(key)}: ${now.word}. ${now.why}.${now.room ? ` Can go up to ${prettyKey(now.bestKey)}.` : ''}${!best ? ` ${now.fix}.` : ''}${dropped.length ? ` Sing the ${listOf(dropped)} an octave lower.` : ''}`;
@@ -3216,7 +3236,7 @@ Jesus is the answer</pre>
         ${best && !sameKey(best, key) ? `<button class="btn soft" data-s="use" data-k="${esc(best)}">Try ${esc(prettyKey(best))}</button>` : ''}
         ${saved && !sameKey(saved, key) && !sameKey(saved, best) ? `<button class="btn soft" data-s="use" data-k="${esc(saved)}">${esc(who.name)}’s saved key: ${esc(prettyKey(saved))}</button>` : ''}
         ${who && keyInfo(key) ? (sameKey(saved, key) ? `<span class="st-ok">${icon('check')}${esc(prettyKey(key))} is saved as ${esc(who.name)}’s key</span>` : `<button class="btn soft" data-s="save">Save ${esc(prettyKey(key))} as ${esc(who.name)}’s key</button>`) : ''}
-        ${who && !f && keyInfo(usual) ? `<a class="btn ghost" href="#/e/${enc(s.id)}" data-s="peaks">Add highest notes</a>` : ''}
+        ${who && who.top == null ? `<button class="btn ghost" data-s="top">Add ${esc(who.name)}’s highest note</button>` : who && !f && keyInfo(usual) ? `<a class="btn ghost" href="#/e/${enc(s.id)}" data-s="peaks">Add highest notes</a>` : ''}
       </div></div>`;
   }
   function singBar() {
@@ -3280,6 +3300,7 @@ Jesus is the answer</pre>
         break;
       }
       case 'peaks': state.openPeaks = true; break;
+      case 'top': openSingerEditor(sing.who, (x) => { if (!sing) return; if (x) singTip(); else singFor(null); }); break;
       case 'prev': singTap(sing.at - 1); break;
       case 'next': singNext(); break;
     }
@@ -3304,11 +3325,11 @@ Jesus is the answer</pre>
   });
 
   /** Merge singers from the team into this device (newest edit wins). */
-  const singerToRow = (x) => ({ team_id: team.id, id: x.id, name: x.name.slice(0, 80), top: x.top, updated: x.updated || 0, deleted: false });
+  const singerToRow = (x) => ({ team_id: team.id, id: x.id, name: x.name.slice(0, 80), top: x.top ?? 0, updated: x.updated || 0, deleted: false }); // the database needs a number: 0 means not added yet
   function applyRemoteSingers(rows) {
     let changed = false;
     for (const r of rows) {
-      const u = Number(r.updated) || 0, mine = singerById(r.id), t = trashFind('singers', r.id), local = { id: r.id, name: r.name, top: Number(r.top), updated: u };
+      const u = Number(r.updated) || 0, mine = singerById(r.id), t = trashFind('singers', r.id), local = { id: r.id, name: r.name, top: Number(r.top) || null, updated: u };
       if (mine && u < (mine.updated || 0)) continue; // ours is newer: it will be sent
       if (r.deleted) {
         if (mine) { trashPut('singers', mine, true, u); singers = singers.filter((x) => x !== mine); changed = true; }
